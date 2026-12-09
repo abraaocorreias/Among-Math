@@ -113,6 +113,7 @@ export function App() {
   const [remoteRoomState, setRemoteRoomState] = useState<MatchRoomState | null>(null);
   const [remoteMyPlayerId, setRemoteMyPlayerId] = useState<string | null>(null);
   const [remoteCanManage, setRemoteCanManage] = useState(false);
+  const [remotePendingJoin, setRemotePendingJoin] = useState(false);
   const [connStatus, setConnStatus] = useState<ConnectionStatus>('online');
   const [joinStatusHint, setJoinStatusHint] = useState<string | null>(null);
   const [economyMode, setEconomyMode] = useState<boolean>(() => {
@@ -188,6 +189,7 @@ export function App() {
         setSupabaseUnreachable(error.message);
       } else {
         setSupabaseUnreachable(null);
+        setConnStatus('online');
       }
     } catch (err) {
       setSupabaseUnreachable(err instanceof Error ? err.message : 'Sem resposta do servidor.');
@@ -297,7 +299,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!isSupabaseConfigured || !remoteRoomId) return;
+    if (!isSupabaseConfigured || !remoteRoomId || remotePendingJoin) return;
     try {
       sessionStorage.setItem(REMOTE_ROOM_STORAGE_KEY, remoteRoomId);
     } catch {
@@ -357,7 +359,7 @@ export function App() {
       unsub();
       window.clearInterval(tickTimer);
     };
-  }, [remoteRoomId, remoteMyPlayerId, refreshRemoteRoom]);
+  }, [remoteRoomId, remoteMyPlayerId, remotePendingJoin, refreshRemoteRoom]);
 
   const getServerNowMs = useCallback(() => clockRef.current.now(), []);
 
@@ -679,8 +681,13 @@ export function App() {
             }}
             onOpenRoom={(roomId) => {
               setScreen('hub');
-              if (isSupabaseConfigured) setRemoteRoomId(roomId);
-              else setLocalRoomId(roomId);
+              if (isSupabaseConfigured) {
+                setRemotePendingJoin(false);
+                if (navigator.onLine) setConnStatus('online');
+                setRemoteRoomId(roomId);
+              } else {
+                setLocalRoomId(roomId);
+              }
             }}
             onStartMatch={async (roomId) => {
               if (isSupabaseConfigured) {
@@ -877,6 +884,8 @@ export function App() {
             }}
             onOpenRoom={(roomId) => {
               if (isSupabaseConfigured) {
+                setRemotePendingJoin(false);
+                if (navigator.onLine) setConnStatus('online');
                 setRemoteRoomId(roomId);
               } else {
                 setLocalRoomId(roomId);
@@ -897,11 +906,23 @@ export function App() {
                   if (!res.ok || !res.room) {
                     return { ok: false, error: res.error ?? 'Sala não encontrada.' };
                   }
+                  const existingSnap = await fetchRoomSnapshot(res.room.roomId).catch(() => null);
+                  if (existingSnap?.ok) {
+                    setRemotePendingJoin(false);
+                    setConnStatus('online');
+                    setRemoteRoomId(res.room.roomId);
+                    await refreshRemoteRoom(res.room.roomId);
+                    return { ok: true };
+                  }
+                  setRemotePendingJoin(true);
+                  setConnStatus('online');
+                  setRemoteMyPlayerId(null);
+                  setRemoteCanManage(false);
                   setRemoteRoomState({
                     roomId: res.room.roomId,
                     code: res.room.code,
                     label: res.room.label,
-                    phase: res.room.phase,
+                    phase: 'lobby',
                     config: {
                       missionModule: 'completa',
                       impostorCount: 1,
@@ -959,6 +980,8 @@ export function App() {
             canManageRoom={!isSupabaseConfigured || remoteCanManage}
             onBackToHub={() => {
               if (isSupabaseConfigured) {
+                setRemotePendingJoin(false);
+                if (navigator.onLine) setConnStatus('online');
                 setRemoteRoomId(null);
                 setRemoteRoomState(null);
                 try {
@@ -979,7 +1002,10 @@ export function App() {
                   await ensureAnonymousSession();
                   const res = await joinRoomByCode(currentRoom.code, name, suitId);
                   if (res.ok && res.roomId) {
+                    setRemotePendingJoin(false);
+                    setConnStatus('online');
                     setRemoteMyPlayerId(res.playerId ?? null);
+                    setRemoteRoomId(res.roomId);
                     await refreshRemoteRoom(res.roomId);
                   }
                   return { ok: res.ok, error: res.error };
@@ -1060,6 +1086,8 @@ export function App() {
             }
             onBackToHub={() => {
               if (isSupabaseConfigured) {
+                setRemotePendingJoin(false);
+                if (navigator.onLine) setConnStatus('online');
                 setRemoteRoomId(null);
                 setRemoteRoomState(null);
               } else {

@@ -120,10 +120,12 @@ export function subscribePrivateRoomChannel(
       () => handlers.onCriticalChange(),
     );
 
+  let disposed = false;
   let pressureHits = 0;
   let pressureWindowStart = 0;
 
   channel.subscribe(async (status, err) => {
+    if (disposed) return;
     if (status === 'SUBSCRIBED') {
       pressureHits = 0;
       handlers.onStatusChange('online');
@@ -145,7 +147,7 @@ export function subscribePrivateRoomChannel(
         );
       }
     } else if (status === 'CLOSED') {
-      handlers.onStatusChange('offline');
+      handlers.onStatusChange(navigator.onLine ? 'reconnecting' : 'offline');
     }
   });
 
@@ -165,6 +167,7 @@ export function subscribePrivateRoomChannel(
   window.addEventListener('offline', handleOffline);
 
   return () => {
+    disposed = true;
     document.removeEventListener('visibilitychange', handleResume);
     window.removeEventListener('online', handleOnline);
     window.removeEventListener('offline', handleOffline);
@@ -201,6 +204,7 @@ export function subscribeTeacherTelaoChannel(
 ): () => void {
   const client = getSupabaseClient();
   const throttleMs = economyMode ? TELAO_THROTTLE_ECONOMY_MS : TELAO_THROTTLE_MS;
+  let disposed = false;
   let lastTriggerAt = 0;
   let pendingTimer: number | null = null;
 
@@ -241,12 +245,13 @@ export function subscribeTeacherTelaoChannel(
       },
     )
     .subscribe((status) => {
+      if (disposed) return;
       if (status === 'SUBSCRIBED') {
         onStatusChange?.('online');
       } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
         onStatusChange?.('reconnecting');
       } else if (status === 'CLOSED') {
-        onStatusChange?.('offline');
+        onStatusChange?.(navigator.onLine ? 'reconnecting' : 'offline');
       }
     });
 
@@ -268,6 +273,7 @@ export function subscribeTeacherTelaoChannel(
   window.addEventListener('offline', handleOffline);
 
   return () => {
+    disposed = true;
     if (pendingTimer !== null) window.clearTimeout(pendingTimer);
     document.removeEventListener('visibilitychange', handleResume);
     window.removeEventListener('online', handleOnline);
