@@ -351,15 +351,33 @@ export function App() {
       onPressureFallback: (reason) => setRealtimeFallbackReason(reason),
     });
 
-    const tickTimer = window.setInterval(() => {
-      void tickRemoteRoomPhase(remoteRoomId);
-    }, 3000);
-
     return () => {
       unsub();
-      window.clearInterval(tickTimer);
     };
   }, [remoteRoomId, remoteMyPlayerId, remotePendingJoin, refreshRemoteRoom]);
+
+  // Só agenda tick_room_phase quando há cronômetro ativo no servidor (evita contenção no Postgres Free Nano)
+  const remotePhase = remoteRoomState?.phase;
+  const hasActiveRemoteSabotage = Boolean(
+    remoteRoomState?.activeSabotage && !remoteRoomState.activeSabotage.resolved,
+  );
+  useEffect(() => {
+    if (!isSupabaseConfigured || !remoteRoomId || remotePendingJoin) return;
+    const needsTick =
+      remotePhase === 'meeting_discussion' ||
+      remotePhase === 'meeting_voting' ||
+      (remotePhase === 'playing' && hasActiveRemoteSabotage);
+    if (!needsTick) return;
+
+    const intervalMs = 15_000 + Math.floor(Math.random() * 5_000);
+    const timer = window.setInterval(() => {
+      void tickRemoteRoomPhase(remoteRoomId);
+    }, intervalMs);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [remoteRoomId, remotePendingJoin, remotePhase, hasActiveRemoteSabotage]);
 
   const getServerNowMs = useCallback(() => clockRef.current.now(), []);
 

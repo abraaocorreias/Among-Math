@@ -163,7 +163,7 @@ export async function getTeacherAuthStatus(
   // Confirma no servidor que o usuário está na teacher_allowlist privada
   const { data: allowedTeacher, error: teacherCheckErr } = await withTimeout(
     client.rpc('is_authenticated_teacher'),
-    12_000,
+    20_000,
     'Verificar permissão docente',
   );
   if (teacherCheckErr || allowedTeacher !== true) {
