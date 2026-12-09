@@ -360,6 +360,23 @@ export function MatchView({
         </div>
       )}
 
+      {room.isPaused && (
+        <div className="alert-banner warning" role="status">
+          <span>
+            <strong>Partida pausada pelo professor.</strong> Aguarde a orientação na sala antes de
+            continuar as tasks ou reuniões.
+          </span>
+        </div>
+      )}
+
+      {room.broadcastMessage && (
+        <div className="alert-banner info" role="status">
+          <span>
+            <strong>Aviso do Professor:</strong> {room.broadcastMessage}
+          </span>
+        </div>
+      )}
+
       <TaskProgressBar
         completedBlocks={room.completedTaskBlocks}
         totalBlocks={room.totalTaskBlocks}

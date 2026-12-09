@@ -3,134 +3,73 @@ import {
   Activity,
   AlertTriangle,
   ArrowLeft,
-  BarChart3,
-  CheckCircle2,
+  Award,
+  BookOpen,
+  Eye,
+  EyeOff,
+  Flame,
+  Maximize2,
+  Minimize2,
   Music,
-  Play,
+  Radio,
   RefreshCw,
-  RotateCcw,
-  Trash2,
+  ShieldAlert,
+  Sparkles,
+  Trophy,
   Users,
   VolumeX,
   WifiOff,
-  X,
 } from 'lucide-react';
+import { MODULE_METADATA } from '../data/tasksCatalog';
+import { rankTelaoRooms, TelaoPublicSnapshot, TelaoRoomCardData } from '../engine/telaoScoring';
 import { soundEngine } from '../services/soundEngine';
-import { AstronautAvatar } from '../components/AstronautAvatar';
-import { SKELD_SECTORS } from '../data/skeldMap';
-import { MODULE_METADATA, TASKS_CATALOG } from '../data/tasksCatalog';
-import { MAX_PLAYERS_HARD } from '../engine/rules';
-import {
-  TeacherHubRoomCard,
-  TeacherRoomReport,
-  fetchTeacherRoomReport,
-} from '../services/remoteMatchService';
-import { ConnectionStatus, MatchRoomState } from '../types/game';
+import { ConnectionStatus, MatchPhase } from '../types/game';
 
 interface TelaoViewProps {
-  isRemoteMode: boolean;
+  snapshot: TelaoPublicSnapshot | null;
   connStatus: ConnectionStatus;
-  rooms: TeacherHubRoomCard[];
-  localRooms?: MatchRoomState[];
+  lastUpdatedAt: number;
+  reduceMotion: boolean;
   onBackHome: () => void;
   onRefresh: () => Promise<void> | void;
-  onOpenRoom: (roomId: string) => void;
-  onStartMatch: (roomId: string) => Promise<{ ok: boolean; error?: string }> | void;
-  onResetToLobby: (roomId: string) => Promise<void> | void;
-  onDeleteRoom: (roomId: string) => Promise<void> | void;
+  onToggleRemoteMusic?: () => void;
 }
 
-function buildLocalReportFromRoom(room: MatchRoomState): TeacherRoomReport {
-  const topicsMap = new Map<
-    string,
-    {
-      mathTopic: string;
-      attempts: number;
-      correct: number;
-      errors: number;
-      shortCircuits: number;
-      errorCategories: { montagem: number; multiplicacao: number; divisao: number; conceito: number };
-    }
-  >();
+const TEAM_EMBLEMS = ['🚀', '🛸', '🛰️', '☄️'] as const;
 
-  let totalAttempts = 0;
-  let totalCorrect = 0;
-  let shortCircuits = 0;
+const PHASE_BADGE: Record<MatchPhase, { label: string; cls: string }> = {
+  lobby: { label: 'Aguardando', cls: 'badge-info' },
+  role_reveal: { label: 'Iniciando', cls: 'badge-info' },
+  playing: { label: 'Jogando', cls: 'badge-success' },
+  meeting_discussion: { label: 'Reunião', cls: 'badge-warning' },
+  meeting_voting: { label: 'Votação', cls: 'badge-warning' },
+  ejection: { label: 'Resultado', cls: 'badge-danger' },
+  ended: { label: 'Encerrada', cls: 'badge-info' },
+};
 
-  for (const log of room.attemptLogs) {
-    totalAttempts += 1;
-    if (log.isCorrect) totalCorrect += 1;
-    if (log.shortCircuitDetected) shortCircuits += 1;
-    const topic = TASKS_CATALOG[log.taskId]?.mathTopic ?? log.mathTopic;
-    const current = topicsMap.get(topic) ?? {
-      mathTopic: topic,
-      attempts: 0,
-      correct: 0,
-      errors: 0,
-      shortCircuits: 0,
-      errorCategories: { montagem: 0, multiplicacao: 0, divisao: 0, conceito: 0 },
-    };
-    current.attempts += 1;
-    if (log.isCorrect) current.correct += 1;
-    else {
-      current.errors += 1;
-      if (log.errorCategory) {
-        current.errorCategories[log.errorCategory] += 1;
-      }
-    }
-    if (log.shortCircuitDetected) current.shortCircuits += 1;
-    topicsMap.set(topic, current);
-  }
-
-  return {
-    ok: true,
-    roomId: room.roomId,
-    code: room.code,
-    label: room.label,
-    phase: room.phase,
-    completedTaskBlocks: room.completedTaskBlocks,
-    totalTaskBlocks: room.totalTaskBlocks,
-    winner: room.winner,
-    victoryReason: room.victoryReason,
-    summary: {
-      totalAttempts,
-      totalCorrect,
-      totalErrors: totalAttempts - totalCorrect,
-      shortCircuits,
-    },
-    topics: [...topicsMap.values()].sort((a, b) => b.errors - a.errors),
-    players: room.players.map((p) => ({
-      id: p.id,
-      name: p.name,
-      suitColorId: p.suitColorId,
-      sectorId: p.sectorId,
-      status: p.status,
-      connectionStatus: p.connectionStatus,
-      attempts: room.attemptLogs.filter((l) => l.playerId === p.id).length,
-      correct: room.attemptLogs.filter((l) => l.playerId === p.id && l.isCorrect).length,
-      creditedTasks: p.completedTaskIds.length,
-      role: room.phase === 'ended' ? room.secrets[p.id]?.role ?? null : null,
-    })),
-    events: room.events.slice(0, 20),
-  };
+function formatSecondsLeft(expiresAt: number, now: number): string {
+  const sec = Math.max(0, Math.ceil((expiresAt - now) / 1000));
+  return `${sec}s`;
 }
 
 export function TelaoView({
-  isRemoteMode,
+  snapshot,
   connStatus,
-  rooms,
-  localRooms,
+  lastUpdatedAt,
+  reduceMotion,
   onBackHome,
   onRefresh,
-  onOpenRoom,
-  onStartMatch,
-  onResetToLobby,
-  onDeleteRoom,
 }: TelaoViewProps) {
-  const [selectedReport, setSelectedReport] = useState<TeacherRoomReport | null>(null);
-  const [loadingReport, setLoadingReport] = useState(false);
-  const [feedback, setFeedback] = useState<string | null>(null);
-  const [ambientOn, setAmbientOn] = useState(() => soundEngine.isTelaoAmbientActive());
+  const [ambientOn, setAmbientOn] = useState(false);
+  const [showBroadcast, setShowBroadcast] = useState(true);
+  const [focusedRoomIdx, setFocusedRoomIdx] = useState<number | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+
+  useEffect(() => {
+    const t = window.setInterval(() => setNowTick(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -139,417 +78,503 @@ export function TelaoView({
   }, []);
 
   useEffect(() => {
-    if (!isRemoteMode) return;
-    const t = window.setInterval(() => void onRefresh(), 8000);
-    return () => window.clearInterval(t);
-  }, [isRemoteMode, onRefresh]);
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
 
-  const totalStudents = useMemo(
-    () => rooms.reduce((acc, r) => acc + r.playerCount, 0),
-    [rooms],
-  );
-
-  async function openReport(roomId: string) {
-    setLoadingReport(true);
-    setFeedback(null);
-    try {
-      if (isRemoteMode) {
-        const rep = await fetchTeacherRoomReport(roomId);
-        if (!rep.ok) {
-          setFeedback(rep.error ?? 'Não foi possível carregar o relatório.');
-          return;
-        }
-        setSelectedReport(rep);
-      } else {
-        const found = localRooms?.find((r) => r.roomId === roomId);
-        if (found) setSelectedReport(buildLocalReportFromRoom(found));
-      }
-    } finally {
-      setLoadingReport(false);
+  const toggleMusic = () => {
+    soundEngine.unlockAudio();
+    if (ambientOn) {
+      soundEngine.stopTelaoAmbient();
+      setAmbientOn(false);
+    } else {
+      soundEngine.startTelaoAmbient();
+      setAmbientOn(true);
     }
-  }
+  };
+
+  const toggleFullscreen = () => {
+    if (!document.fullscreenElement) {
+      void document.documentElement.requestFullscreen?.();
+    } else {
+      void document.exitFullscreen?.();
+    }
+  };
+
+  // Atalhos discretos do professor no teclado (M, F, B, 1..4, 0)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      const key = e.key.toLowerCase();
+      if (key === 'm') {
+        toggleMusic();
+      } else if (key === 'f') {
+        toggleFullscreen();
+      } else if (key === 'b') {
+        setShowBroadcast((v) => !v);
+      } else if (key === '0') {
+        setFocusedRoomIdx(null);
+      } else if (key === '1' || key === '2' || key === '3' || key === '4') {
+        const idx = Number(key) - 1;
+        setFocusedRoomIdx((prev) => (prev === idx ? null : idx));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
+  const rooms: TelaoRoomCardData[] = snapshot?.rooms ?? [];
+  const ranked = useMemo(() => rankTelaoRooms(rooms, nowTick), [rooms, nowTick]);
+
+  const visibleRooms = useMemo(() => {
+    if (focusedRoomIdx !== null && rooms[focusedRoomIdx]) {
+      return [{ room: rooms[focusedRoomIdx], originalIdx: focusedRoomIdx }];
+    }
+    return rooms.map((room, idx) => ({ room, originalIdx: idx }));
+  }, [rooms, focusedRoomIdx]);
+
+  const endedRooms = useMemo(() => rooms.filter((r) => r.phase === 'ended'), [rooms]);
+  const allEnded = rooms.length > 0 && endedRooms.length === rooms.length;
+  const secondsSinceUpdate = Math.max(0, Math.floor((nowTick - lastUpdatedAt) / 1000));
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <div className="card">
-        <div className="card-header">
-          <div>
-            <h2 className="card-title">
-              <Activity size={18} color="#00E5FF" /> Telão do Professor — Acompanhamento das Equipes
-            </h2>
-            <p style={{ margin: '4px 0 0', color: '#A5B4D4', fontSize: '0.88rem' }}>
-              Monitore até 4 salas simultâneas sem revelar papéis secretos no projetor.
-            </p>
+    <div
+      className={`main-container telao-stage ${reduceMotion ? 'reduce-motion' : ''}`}
+      style={{ maxWidth: 1680 }}
+    >
+      {/* Cabeçalho compacto de projetor */}
+      <header className="card" style={{ padding: '12px 16px' }}>
+        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+          <div className="row" style={{ gap: 12 }}>
+            <button type="button" className="btn btn-sm" onClick={onBackHome}>
+              <ArrowLeft size={14} /> Sair do Telão
+            </button>
+            <div>
+              <h1 style={{ margin: 0, fontSize: 'clamp(1.15rem, 1.8vw, 1.65rem)' }}>
+                {snapshot?.title ?? 'Operação Nave Skeld — Painel Público do Telão'}
+              </h1>
+              <div className="muted-text" style={{ fontSize: '0.84rem' }}>
+                Visão segura para projeção (zero papéis secretos, zero gabaritos) · Última atualização: há{' '}
+                <strong style={{ fontVariantNumeric: 'tabular-nums' }}>{secondsSinceUpdate}s</strong>
+              </div>
+            </div>
           </div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <span className="badge badge-info tabular">
-              <Users size={13} /> {totalStudents} alunos conectados
-            </span>
+
+          <div className="command-actions-wrap">
+            <button
+              type="button"
+              className={`btn btn-sm ${ambientOn ? 'btn-success' : ''}`}
+              title="Atalho: tecla M"
+              onClick={toggleMusic}
+            >
+              {ambientOn ? <Music size={14} /> : <VolumeX size={14} />}
+              {ambientOn ? 'Música: ON (M)' : 'Música: OFF (M)'}
+            </button>
+
             <button
               type="button"
               className="btn btn-sm"
-              onClick={() => {
-                soundEngine.unlockAudio();
-                if (soundEngine.isTelaoAmbientActive()) {
-                  soundEngine.stopTelaoAmbient();
-                  setAmbientOn(false);
-                } else {
-                  soundEngine.startTelaoAmbient();
-                  setAmbientOn(soundEngine.isTelaoAmbientActive());
-                }
-              }}
+              title="Atalho: tecla B"
+              onClick={() => setShowBroadcast((v) => !v)}
             >
-              {ambientOn ? <Music size={14} /> : <VolumeX size={14} />}
-              {ambientOn ? 'Música Telão: ON' : 'Música Telão: OFF'}
+              {showBroadcast ? <Eye size={14} /> : <EyeOff size={14} />}
+              Aviso (B)
             </button>
+
+            {rooms.length > 1 && (
+              <select
+                className="input"
+                aria-label="Modo foco no Telão"
+                value={focusedRoomIdx === null ? 'all' : String(focusedRoomIdx)}
+                onChange={(e) =>
+                  setFocusedRoomIdx(e.target.value === 'all' ? null : Number(e.target.value))
+                }
+                style={{ width: 'auto', minWidth: 135, padding: '5px 8px', fontSize: '0.82rem' }}
+              >
+                <option value="all">Todas ({rooms.length}) [0]</option>
+                {rooms.map((r, i) => (
+                  <option key={r.roomId} value={String(i)}>
+                    Foco: {r.label} [{i + 1}]
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <button
+              type="button"
+              className="btn btn-sm"
+              title="Atalho: tecla F"
+              onClick={toggleFullscreen}
+            >
+              {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+              Tela Cheia (F)
+            </button>
+
             <button type="button" className="btn btn-sm" onClick={() => void onRefresh()}>
-              <RefreshCw size={14} /> Atualizar agora
-            </button>
-            <button type="button" className="btn btn-sm" onClick={onBackHome}>
-              <ArrowLeft size={14} /> Hub Inicial
+              <RefreshCw size={14} /> Atualizar
             </button>
           </div>
         </div>
+      </header>
 
-        {connStatus !== 'online' && isRemoteMode && (
-          <div className="alert-banner warning" style={{ marginBottom: 12 }}>
-            <WifiOff size={16} />
-            <span style={{ flex: 1 }}>
-              Conexão instável com o Realtime ({connStatus}). As salas dos alunos continuam seguras no servidor.
-            </span>
-            <button type="button" className="btn btn-sm" onClick={() => void onRefresh()}>
-              Reconectar agora
-            </button>
-          </div>
-        )}
+      {/* Banner de Reconexão */}
+      {connStatus !== 'online' && (
+        <div
+          className="card"
+          role="status"
+          style={{
+            borderColor: '#FFD43B',
+            background: 'rgba(255, 212, 59, 0.14)',
+            padding: '10px 16px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+          }}
+        >
+          <WifiOff size={18} color="#FFD43B" />
+          <strong style={{ fontSize: '1rem' }}>
+            Reconectando o Telão ao servidor... os últimos dados públicos permanecem visíveis.
+          </strong>
+        </div>
+      )}
 
-        <div className="alert-banner info">
-          <span>
-            <strong>Dica para Wi-Fi escolar:</strong> libere os códigos em{' '}
-            <strong>ondas de ~15 alunos por vez</strong> (ex.: Equipe 1 + 2 primeiro, depois Equipe 3 + 4 após 10s) se a escola usar IP único.
+      {/* Comunicado do Professor */}
+      {showBroadcast && snapshot?.broadcast && (
+        <div
+          className="card"
+          style={{
+            borderColor: '#00E5FF',
+            background: 'rgba(0, 229, 255, 0.12)',
+            padding: '12px 18px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 12,
+          }}
+        >
+          <Radio size={20} color="#00E5FF" />
+          <span style={{ fontSize: 'clamp(1rem, 1.4vw, 1.35rem)', fontWeight: 800 }}>
+            AVISO DO PROFESSOR: {snapshot.broadcast.text}
           </span>
         </div>
+      )}
 
-        {feedback && (
-          <div className="alert-banner warning" style={{ marginTop: 10 }}>
-            <span>{feedback}</span>
+      {/* 4 Cartões de Equipes Lado a Lado */}
+      <section
+        className={`telao-grid ${focusedRoomIdx !== null ? 'telao-focus-one' : ''}`}
+        aria-label="Equipes no Telão"
+      >
+        {visibleRooms.length === 0 ? (
+          <div className="card">
+            <p className="muted-text" style={{ margin: 0 }}>
+              Nenhuma sala ativa ainda. Crie salas no Hub ou no Painel do Professor.
+            </p>
           </div>
-        )}
-      </div>
-
-      {rooms.length === 0 ? (
-        <div className="card">
-          <p style={{ margin: 0, color: '#A5B4D4' }}>
-            Nenhuma sala ativa. Volte ao Hub Inicial para criar até 4 equipes.
-          </p>
-        </div>
-      ) : (
-        <div className="grid-2">
-          {rooms.map((room) => {
+        ) : (
+          visibleRooms.map(({ room, originalIdx }) => {
             const pct =
               room.totalTaskBlocks > 0
                 ? Math.round((room.completedTaskBlocks / room.totalTaskBlocks) * 100)
                 : 0;
-            const mod = MODULE_METADATA[room.config.missionModule];
-            const phaseLabel =
-              room.phase === 'lobby'
-                ? 'Lobby'
-                : room.phase === 'ended'
-                  ? `Encerrada (${room.winner === 'crewmate' ? 'Tripulação' : 'Impostores'})`
-                  : room.phase.startsWith('meeting') || room.phase === 'ejection'
-                    ? 'Em Reunião'
-                    : 'Em Missão';
+            const badge = room.activeSabotage
+              ? { label: 'Sabotagem!', cls: 'badge-danger' }
+              : room.isPaused
+                ? { label: 'Pausada', cls: 'badge-warning' }
+                : PHASE_BADGE[room.phase];
+            const emblem = TEAM_EMBLEMS[originalIdx % TEAM_EMBLEMS.length];
+            const patternClass = `telao-pattern-${originalIdx % 4}`;
 
             return (
-              <section key={room.roomId} className="card" style={{ background: '#0B1122' }}>
-                <div className="card-header">
-                  <div>
-                    <h3 className="card-title">{room.label}</h3>
-                    <div
-                      className="tabular"
-                      style={{
-                        fontSize: '1.15rem',
-                        fontWeight: 800,
-                        color: '#FFD60A',
-                        letterSpacing: '0.06em',
-                      }}
-                    >
-                      {room.code}
+              <article key={room.roomId} className={`telao-card ${patternClass}`}>
+                <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div className="row" style={{ gap: 8 }}>
+                    <span style={{ fontSize: '1.5rem' }} aria-hidden="true">
+                      {emblem}
+                    </span>
+                    <div>
+                      <h2 style={{ margin: 0, fontSize: 'clamp(1.1rem, 1.45vw, 1.4rem)' }}>
+                        {room.label}
+                      </h2>
+                      <div className="muted-text" style={{ fontSize: '0.82rem' }}>
+                        Cód: {room.codeHidden ? 'OCULTO' : room.code} ·{' '}
+                        {MODULE_METADATA[room.missionModule].label}
+                      </div>
                     </div>
                   </div>
-                  <span
-                    className={`badge ${
-                      room.hasActiveSabotage
-                        ? 'badge-danger'
-                        : room.phase === 'ended'
-                          ? 'badge-success'
-                          : room.phase === 'lobby'
-                            ? 'badge-info'
-                            : 'badge-warning'
-                    }`}
-                  >
-                    {room.hasActiveSabotage ? 'SABOTAGEM ATIVA' : phaseLabel}
+                  <span className={`badge ${badge.cls}`} style={{ fontSize: '0.84rem' }}>
+                    {badge.label}
                   </span>
                 </div>
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <div style={{ fontSize: '0.88rem', color: '#A5B4D4' }}>
-                    <div>Missão: {mod.label}</div>
-                    <div>
-                      Participantes:{' '}
-                      <strong className="tabular" style={{ color: '#F8FAFC' }}>
-                        {room.playerCount}/{MAX_PLAYERS_HARD}
-                      </strong>{' '}
-                      · Vivos:{' '}
-                      <strong className="tabular" style={{ color: '#22FF88' }}>
-                        {room.aliveCount}
-                      </strong>
-                      {room.activeBodiesCount > 0 && (
-                        <>
-                          {' '}
-                          · Alertas:{' '}
-                          <strong className="tabular" style={{ color: '#FF2E54' }}>
-                            {room.activeBodiesCount}
-                          </strong>
-                        </>
-                      )}
-                    </div>
+                {/* Progresso gigante das tasks */}
+                <div>
+                  <div
+                    className="row"
+                    style={{ justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 6 }}
+                  >
+                    <span className="telao-big-pct">{pct}%</span>
+                    <span style={{ fontSize: '1rem', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+                      {room.completedTaskBlocks}/{room.totalTaskBlocks} tasks
+                    </span>
                   </div>
-
-                  <div>
+                  <div className="telao-meter-track" aria-label={`Progresso de ${room.label}: ${pct}%`}>
                     <div
+                      className="telao-meter-fill"
                       style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        fontSize: '0.8rem',
-                        marginBottom: 4,
+                        width: `${pct}%`,
+                        background:
+                          pct >= 100
+                            ? '#A3FF4F'
+                            : 'linear-gradient(90deg, #00E5FF 0%, #A3FF4F 100%)',
                       }}
-                    >
-                      <span>Barra de Tasks</span>
-                      <span className="tabular" style={{ color: '#22FF88', fontWeight: 700 }}>
-                        {room.completedTaskBlocks}/{room.totalTaskBlocks} ({pct}%)
-                      </span>
-                    </div>
-                    <div
-                      style={{
-                        height: 10,
-                        borderRadius: 999,
-                        background: '#18223E',
-                        overflow: 'hidden',
-                        border: '1px solid #2D4173',
-                      }}
-                    >
-                      <div
-                        style={{
-                          width: `${pct}%`,
-                          height: '100%',
-                          background: 'linear-gradient(90deg, #00E5FF, #22FF88)',
-                        }}
-                      />
-                    </div>
-                  </div>
-
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => onOpenRoom(room.roomId)}
-                    >
-                      Administrar Sala
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={loadingReport}
-                      onClick={() => void openReport(room.roomId)}
-                    >
-                      <BarChart3 size={14} /> Relatório Pedagógico
-                    </button>
-                    {room.phase === 'lobby' && (
-                      <button
-                        type="button"
-                        className="btn btn-success btn-sm"
-                        onClick={async () => {
-                          const res = await onStartMatch(room.roomId);
-                          if (res && !res.ok && res.error) setFeedback(res.error);
-                        }}
-                      >
-                        <Play size={14} /> Iniciar
-                      </button>
-                    )}
-                    {room.phase !== 'lobby' && (
-                      <button
-                        type="button"
-                        className="btn btn-warning btn-sm"
-                        onClick={() => void onResetToLobby(room.roomId)}
-                      >
-                        <RotateCcw size={14} /> Reiniciar
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      aria-label={`Remover ${room.label}`}
-                      onClick={() => void onDeleteRoom(room.roomId)}
-                    >
-                      <Trash2 size={14} />
-                    </button>
+                    />
                   </div>
                 </div>
-              </section>
-            );
-          })}
-        </div>
-      )}
 
-      {selectedReport && (
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Relatório Pedagógico ${selectedReport.label}`}
-        >
-          <div className="modal-card">
-            <div className="modal-header">
-              <div>
-                <h2 className="modal-title">
-                  <BarChart3 size={18} color="#00E5FF" /> Relatório — {selectedReport.label} ({selectedReport.code})
-                </h2>
-                <p style={{ margin: '4px 0 0', fontSize: '0.84rem', color: '#A5B4D4' }}>
-                  Tasks: {selectedReport.completedTaskBlocks}/{selectedReport.totalTaskBlocks} blocos ·{' '}
-                  {selectedReport.phase === 'ended'
-                    ? `Vencedor: ${selectedReport.winner === 'crewmate' ? 'Tripulação' : 'Impostores'}`
-                    : 'Papéis ocultos durante a partida'}
-                </p>
-              </div>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setSelectedReport(null)}
-              >
-                <X size={15} /> Fechar
-              </button>
-            </div>
-
-            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div className="grid-2">
-                <div className="card" style={{ background: '#0B1122', padding: 12 }}>
-                  <div style={{ fontSize: '0.8rem', color: '#A5B4D4' }}>Acertos / Tentativas</div>
-                  <div className="tabular" style={{ fontSize: '1.35rem', fontWeight: 800, color: '#22FF88' }}>
-                    {selectedReport.summary.totalCorrect}/{selectedReport.summary.totalAttempts}
-                  </div>
-                </div>
-                <div className="card" style={{ background: '#0B1122', padding: 12 }}>
-                  <div style={{ fontSize: '0.8rem', color: '#A5B4D4' }}>Erros / Curtos-circuitos (Tales)</div>
-                  <div className="tabular" style={{ fontSize: '1.35rem', fontWeight: 800, color: '#FFD60A' }}>
-                    {selectedReport.summary.totalErrors} erros ({selectedReport.summary.shortCircuits} curtos)
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <h3 style={{ margin: '0 0 8px', fontSize: '0.96rem' }}>Desempenho por Conteúdo Matemático</h3>
-                {selectedReport.topics.length === 0 ? (
-                  <p style={{ margin: 0, color: '#A5B4D4', fontSize: '0.88rem' }}>
-                    Nenhuma tentativa registrada ainda nesta equipe.
-                  </p>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {selectedReport.topics.map((t) => (
-                      <div
-                        key={t.mathTopic}
-                        style={{
-                          background: '#0B1122',
-                          border: '1px solid #2A3A68',
-                          borderRadius: 10,
-                          padding: 10,
-                          fontSize: '0.86rem',
-                        }}
-                      >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
-                          <span>{t.mathTopic}</span>
-                          <span className="tabular" style={{ color: t.errors > 0 ? '#FFD60A' : '#22FF88' }}>
-                            {t.correct}/{t.attempts} acertos · {t.errors} erros
-                          </span>
-                        </div>
-                        <div style={{ color: '#A5B4D4', fontSize: '0.78rem', marginTop: 4 }}>
-                          Montagem: {t.errorCategories.montagem} · Multiplicação:{' '}
-                          {t.errorCategories.multiplicacao} · Divisão: {t.errorCategories.divisao} · Conceito:{' '}
-                          {t.errorCategories.conceito}
-                          {t.shortCircuits > 0 ? ` · Curto-circuito Tales: ${t.shortCircuits}` : ''}
-                        </div>
-                      </div>
-                    ))}
+                {/* Sabotagem ativa */}
+                {room.activeSabotage && (
+                  <div
+                    style={{
+                      padding: '8px 10px',
+                      borderRadius: 10,
+                      background: 'rgba(255, 77, 109, 0.22)',
+                      border: '1px solid #FF4D6D',
+                      fontSize: '0.92rem',
+                      fontWeight: 800,
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                    }}
+                  >
+                    <span>
+                      <AlertTriangle size={15} style={{ verticalAlign: 'middle' }} />{' '}
+                      {room.activeSabotage.title}
+                    </span>
+                    <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+                      {formatSecondsLeft(room.activeSabotage.expiresAt, nowTick)}
+                    </span>
                   </div>
                 )}
+
+                {/* Contagens sem spoilers */}
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                    gap: 8,
+                    fontSize: '0.88rem',
+                  }}
+                >
+                  <div className="kpi-box" style={{ padding: '7px 9px' }}>
+                    <span className="kpi-label">Tripulantes Vivos</span>
+                    <span className="kpi-val" style={{ fontSize: '1.15rem', color: '#A3FF4F' }}>
+                      <Users size={14} style={{ verticalAlign: 'middle' }} /> {room.livingCrewCount}
+                    </span>
+                  </div>
+                  <div className="kpi-box" style={{ padding: '7px 9px' }}>
+                    <span className="kpi-label">Impostores Restantes</span>
+                    <span className="kpi-val" style={{ fontSize: '1.15rem', color: '#FF98AD' }}>
+                      <ShieldAlert size={14} style={{ verticalAlign: 'middle' }} />{' '}
+                      {room.impostorsRemaining}
+                    </span>
+                  </div>
+                  <div className="kpi-box" style={{ padding: '7px 9px' }}>
+                    <span className="kpi-label">Baixas / Ejeções</span>
+                    <span className="kpi-val" style={{ fontSize: '1rem' }}>
+                      {room.eliminatedCount} elim. · {room.ejectedCount} ejet.
+                    </span>
+                  </div>
+                  <div className="kpi-box" style={{ padding: '7px 9px' }}>
+                    <span className="kpi-label">Reuniões</span>
+                    <span className="kpi-val" style={{ fontSize: '1rem' }}>
+                      {room.meetingsHeld}
+                    </span>
+                  </div>
+                </div>
+
+                {room.phase === 'ended' && room.winner && (
+                  <div
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: 12,
+                      border: `2px solid ${room.winner === 'crewmate' ? '#A3FF4F' : '#FF4D6D'}`,
+                      background:
+                        room.winner === 'crewmate'
+                          ? 'rgba(163, 255, 79, 0.14)'
+                          : 'rgba(255, 77, 109, 0.16)',
+                      fontSize: '0.92rem',
+                      fontWeight: 700,
+                    }}
+                  >
+                    <Trophy size={15} style={{ verticalAlign: 'middle' }} /> Vitória:{' '}
+                    {room.winner === 'crewmate' ? 'TRIPULAÇÃO' : 'IMPOSTORES'} —{' '}
+                    {room.victoryReason ?? 'Partida concluída.'}
+                  </div>
+                )}
+              </article>
+            );
+          })
+        )}
+      </section>
+
+      {/* Ranking "Quem está mais perto de vencer" + Medidor de Ameaça */}
+      <section className="card" aria-label="Ranking de Vitória e Ameaça">
+        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+          <h2 style={{ margin: 0, fontSize: '1.15rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Award size={19} color="#FFD43B" /> Quem está mais perto de vencer (Tripulação vs. Impostores)
+          </h2>
+          <span className="muted-text" style={{ fontSize: '0.82rem' }}>
+            Critério: % da barra de tasks · desempate por tripulantes vivos e estabilidade sem sabotagem
+          </span>
+        </div>
+
+        <div className="telao-rank-list">
+          {ranked.map((entry, idx) => (
+            <div key={entry.room.roomId} className="telao-rank-item">
+              <div className="row" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
+                <strong style={{ fontSize: '1.05rem' }}>
+                  #{idx + 1} · {entry.room.label}
+                </strong>
+                <span className="badge badge-info" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                  {entry.taskPct}% tasks
+                </span>
               </div>
 
-              <div>
-                <h3 style={{ margin: '0 0 8px', fontSize: '0.96rem' }}>Participação e Conexão dos Alunos</h3>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {selectedReport.players.map((p) => (
-                    <div
-                      key={p.id}
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        background: '#0B1122',
-                        borderRadius: 10,
-                        padding: '6px 10px',
-                        gap: 8,
-                        flexWrap: 'wrap',
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <AstronautAvatar
-                          suitColorId={p.suitColorId}
-                          size={28}
-                          status={p.status}
-                        />
-                        <span>
-                          <strong>{p.name}</strong>{' '}
-                          <span style={{ color: '#A5B4D4', fontSize: '0.8rem' }}>
-                            ({SKELD_SECTORS[p.sectorId]?.shortName ?? p.sectorId})
-                          </span>
-                        </span>
-                      </div>
-                      <div style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: '0.78rem' }}>
-                        <span className="badge badge-info tabular">
-                          {p.creditedTasks} tasks · {p.correct}/{p.attempts}
-                        </span>
-                        <span
-                          className={`badge ${
-                            p.connectionStatus === 'online'
-                              ? 'badge-success'
-                              : p.connectionStatus === 'reconnecting'
-                                ? 'badge-warning'
-                                : 'badge-danger'
-                          }`}
-                        >
-                          {p.connectionStatus === 'online' ? (
-                            <>
-                              <CheckCircle2 size={11} /> online
-                            </>
-                          ) : (
-                            <>
-                              <AlertTriangle size={11} /> {p.connectionStatus}
-                            </>
-                          )}
-                        </span>
-                        {p.role && (
-                          <span className={`badge ${p.role === 'impostor' ? 'badge-danger' : 'badge-success'}`}>
-                            {p.role === 'impostor' ? 'Impostor' : 'Tripulante'}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  ))}
+              <div style={{ fontSize: '0.82rem', marginBottom: 6 }}>
+                <div className="row" style={{ justifyContent: 'space-between' }}>
+                  <span style={{ color: '#FF98AD' }}>
+                    <Flame size={13} style={{ verticalAlign: 'middle' }} /> Ameaça dos Impostores
+                  </span>
+                  <strong style={{ fontVariantNumeric: 'tabular-nums', color: '#FF98AD' }}>
+                    {entry.impostorThreat}%
+                  </strong>
+                </div>
+                <div className="telao-meter-track" style={{ height: 10, marginTop: 4 }}>
+                  <div
+                    className="telao-meter-fill"
+                    style={{
+                      width: `${entry.impostorThreat}%`,
+                      background:
+                        entry.impostorThreat >= 75
+                          ? '#FF4D6D'
+                          : entry.impostorThreat >= 45
+                            ? '#FFD43B'
+                            : '#00E5FF',
+                    }}
+                  />
                 </div>
               </div>
             </div>
-          </div>
+          ))}
         </div>
+      </section>
+
+      {/* Linha inferior: Grandes Eventos + Cantinho Pedagógico Agregado */}
+      <div className="telao-bottom-grid">
+        <section className="card" aria-label="Eventos recentes da missão">
+          <h2 style={{ margin: '0 0 10px', fontSize: '1.1rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Activity size={18} color="#00E5FF" /> Mural de Grandes Eventos (Sem Spoilers)
+          </h2>
+          {(snapshot?.events ?? []).length === 0 ? (
+            <p className="muted-text" style={{ margin: 0 }}>
+              Os destaques das 4 equipes aparecerão aqui conforme a missão avançar.
+            </p>
+          ) : (
+            <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {(snapshot?.events ?? []).slice(0, 8).map((ev) => (
+                <li
+                  key={ev.id}
+                  style={{
+                    padding: '8px 12px',
+                    borderRadius: 10,
+                    background: 'rgba(20, 31, 61, 0.85)',
+                    borderLeft: `4px solid ${
+                      ev.tone === 'danger'
+                        ? '#FF4D6D'
+                        : ev.tone === 'warning'
+                          ? '#FFD43B'
+                          : ev.tone === 'success'
+                            ? '#A3FF4F'
+                            : '#00E5FF'
+                    }`,
+                    fontSize: '0.96rem',
+                  }}
+                >
+                  <strong>{ev.roomLabel}:</strong> {ev.text}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section className="card" aria-label="Cantinho Pedagógico">
+          <h2 style={{ margin: '0 0 10px', fontSize: '1.1rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+            <BookOpen size={18} color="#A3FF4F" /> Cantinho Pedagógico (Desempenho Agregado da Turma)
+          </h2>
+          {(snapshot?.topics ?? []).length === 0 ? (
+            <p className="muted-text" style={{ margin: 0 }}>
+              Assim que os grupos calibrarem o Painel 2×2, a acurácia por tópico aparecerá aqui (sem expor nomes).
+            </p>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {(snapshot?.topics ?? []).map((t) => (
+                <div key={t.mathTopic}>
+                  <div className="row" style={{ justifyContent: 'space-between', fontSize: '0.92rem' }}>
+                    <strong>{t.mathTopic}</strong>
+                    <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+                      {t.accuracyPct}% ({t.correct}/{t.attempts})
+                    </span>
+                  </div>
+                  <div className="telao-meter-track" style={{ height: 12, marginTop: 4 }}>
+                    <div
+                      className="telao-meter-fill"
+                      style={{
+                        width: `${t.accuracyPct}%`,
+                        background:
+                          t.accuracyPct >= 75
+                            ? '#A3FF4F'
+                            : t.accuracyPct >= 50
+                              ? '#FFD43B'
+                              : '#FF4D6D',
+                      }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Resumo de Encerramento da Aula / Todas as Salas Finalizadas */}
+      {(allEnded || endedRooms.length > 0) && (
+        <section
+          className="card"
+          style={{
+            borderColor: '#A3FF4F',
+            background: 'rgba(163, 255, 79, 0.08)',
+          }}
+        >
+          <h2 style={{ margin: '0 0 8px', fontSize: '1.18rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Sparkles size={19} color="#A3FF4F" />{' '}
+            {allEnded
+              ? 'Missão Encerrada em Todas as Equipes — Revisão Matemática'
+              : 'Equipes que já concluíram a partida'}
+          </h2>
+          <div className="row" style={{ gap: 12, flexWrap: 'wrap', marginBottom: 8 }}>
+            {endedRooms.map((r) => (
+              <span key={r.roomId} className="badge badge-success" style={{ fontSize: '0.9rem' }}>
+                {r.label}: {r.winner === 'crewmate' ? 'Tripulação venceu' : 'Impostores venceram'} (
+                {r.victoryReason ?? 'Fim de jogo'})
+              </span>
+            ))}
+          </div>
+          <p style={{ margin: 0, fontSize: '0.96rem' }}>
+            <strong>Síntese do Painel 2×2:</strong> 1) Colocar grandezas da mesma natureza em colunas;
+            2) Multiplicar em cruz a diagonal completa; 3) Dividir pelo termo na diagonal do <em>x</em>.
+            No Teorema de Tales, cada faixa entre paralelas corresponde a um andar do painel!
+          </p>
+        </section>
       )}
     </div>
   );

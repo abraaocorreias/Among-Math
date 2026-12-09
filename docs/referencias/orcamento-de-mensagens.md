@@ -36,7 +36,7 @@ Por isso adotamos uma **arquitetura híbrida autoritativa por setor** (`src/game
 - **Mensagens Realtime / mês:** `2.000.000` entregas (`Broadcast` com `self: false` em subcanal de `K` ouvintes consome `1 + (K - 1) = K` mensagens por envio).
 - **Rate limit instantâneo:** `100 msg/s` e `100 joins/s` · **Egress:** `5 GB/mês` · **Pausa inativa:** `7 dias`.
 
-### 3.2 Consumo por Partida (~12 min, 1 Sala de 12 Alunos + Telão)
+### 3.2 Consumo por Partida (~12 min, 1 Sala de 12 Alunos + Telão + Painel)
 
 | Tipo de Evento | Modo Grafo (12 alunos) | Modo Andar 3 Hz **Ingênuo** (sala inteira) | Modo Andar **Por Setor + Taxa Adaptativa** (12 alunos) |
 | :--- | :---: | :---: | :---: |
@@ -45,16 +45,21 @@ Por isso adotamos uma **arquitetura híbrida autoritativa por setor** (`src/game
 | **Total / Sala / Partida (Chat ON)** | **`5.407`** | **`79.711`** | **`10.215`** |
 | **Total / Sala / Partida (Chat OFF / Oral)** | `4.543` | `78.847` | `9.351` |
 
-### 3.3 Projeção Mensal (4 Salas × 12 Alunos = 49 Conexões, 2 Rodadas por Aula de 50 min)
+> **Impacto do Telão (`telao:<hubId>`) e do Painel de Comando do Professor:**
+> - **Telão Público:** canal único `telao:<hubId>` com *throttle* de `2.000 ms` + flush em eventos críticos + snapshot inicial = **`~240` msgs/aula** (`120`/partida).
+> - **Painel de Comando do Professor:** leitura e ações operacionais rodam via **RPCs HTTP** (`0` msgs Realtime); avisos em *broadcast* e reflexos na tabela `rooms` somam **`~480` msgs/aula** (`240`/partida).
+> - **Acréscimo combinado (Telão + Painel):** **`+720` msgs/aula (`+360` msgs/partida)**.
 
-| Modo de Operação | Msgs / Partida (4 salas) | Msgs / Aula de 50 min (2 rodadas) | Aulas de 50 min / Mês dentro de 2.000.000 msgs | Margem em 20 aulas/mês |
+### 3.3 Projeção Mensal (4 Salas × 12 Alunos + Telão + Painel = 49 Conexões, 2 Rodadas por Aula de 50 min)
+
+| Modo de Operação | Msgs / Partida (4 salas + Telão/Painel) | Msgs / Aula de 50 min (2 rodadas) | Aulas de 50 min / Mês dentro de 2.000.000 msgs | Margem em 20 aulas/mês |
 | :--- | :---: | :---: | :---: | :---: |
-| **Modo Andar (Chat ON, 4 salas × 12 alunos)** | `40.860` | `81.720` | **~24 aulas/mês** (`~48` rodadas) | `18,3%` de folga (`1.634.400/2M`) |
-| **Modo Andar (Chat OFF / Oral, 4 salas × 12 alunos)** | `37.404` | `74.808` | **~26 aulas/mês** (`~52` rodadas) | `25,2%` de folga (`1.496.160/2M`) |
-| **Modo Andar (4 salas × 8 alunos — faixa média ideal)** | `~22.500` | `~45.000` | **~44 aulas/mês** (`~88` rodadas) | `55,0%` de folga (`900.000/2M`) |
-| **Modo Grafo Fallback (Chat ON, 4 salas × 12 alunos)** | `21.628` | `43.256` | **~46 aulas/mês** (`~92` rodadas) | `56,7%` de folga (`865.120/2M`) |
+| **Modo Andar (Chat ON, 4 salas × 12 alunos)** | `41.220` | `82.440` | **~24 aulas/mês** (`~48` rodadas) | `17,6%` de folga (`1.648.800/2M`) |
+| **Modo Andar (Chat OFF / Oral, 4 salas × 12 alunos)** | `37.764` | `75.528` | **~26 aulas/mês** (`~52` rodadas) | `24,5%` de folga (`1.510.560/2M`) |
+| **Modo Andar (4 salas × 8 alunos — faixa média ideal)** | `~22.860` | `~45.720` | **~43 aulas/mês** (`~86` rodadas) | `54,3%` de folga (`914.400/2M`) |
+| **Modo Grafo Fallback (Chat ON, 4 salas × 12 alunos)** | `21.988` | `43.976` | **~45 aulas/mês** (`~90` rodadas) | `56,0%` de folga (`879.520/2M`) |
 
-> **Conclusão operacional:** O canal isolado por setor + taxa adaptativa + silêncio quando sozinho reduz em **87%** o tráfego do Modo Andar frente a um broadcast 3 Hz na sala inteira (`40.860` vs `318.844` msgs/partida em 4 salas). Até **24 aulas completas/mês** com todas as 4 salas lotadas em 12 alunos cabem com folga no Free Tier; se a escola aplicar em mais turmas por mês (>24 aulas), basta orientar o uso do **Modo Grafo** (`~46` aulas/mês) ou fechar o chat escrito (`Chat OFF`).
+> **Conclusão operacional:** O canal isolado por setor + taxa adaptativa + silêncio quando sozinho reduz em **87%** o tráfego do Modo Andar frente a um broadcast 3 Hz na sala inteira (`41.220` já somando Telão e Painel vs `318.844` msgs/partida). Até **24 aulas completas/mês** com todas as 4 salas lotadas em 12 alunos cabem com folga no Free Tier; se a escola aplicar em mais turmas por mês (>24 aulas), basta orientar o uso do **Modo Grafo** (`~45` aulas/mês) ou fechar o chat escrito (`Chat OFF`).
 
 ---
 

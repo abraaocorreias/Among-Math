@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Accessibility, Activity, Lock, Monitor, RefreshCw, RotateCcw, Volume2, VolumeX, Wifi, WifiOff } from 'lucide-react';
+import { Accessibility, Activity, Lock, Monitor, RefreshCw, RotateCcw, SlidersHorizontal, Volume2, VolumeX, Wifi, WifiOff } from 'lucide-react';
 import { TeacherAuthModal } from './components/TeacherAuthModal';
 import { GAME_ASSETS } from './data/assets';
 import { MODULE_METADATA } from './data/tasksCatalog';
+import { buildLocalTelaoSnapshot, TelaoPublicSnapshot } from './engine/telaoScoring';
 import { DiagnosticsView } from './pages/DiagnosticsView';
 import { HomeHub, HubRoomOverview } from './pages/HomeHub';
 import { LobbyView } from './pages/LobbyView';
 import { MatchView } from './pages/MatchView';
+import { TeacherCommandPanel } from './pages/TeacherCommandPanel';
 import { TelaoView } from './pages/TelaoView';
 import {
   ClockSync,
@@ -15,6 +17,7 @@ import {
   subscribeTeacherTelaoChannel,
 } from './services/realtimeAdapter';
 import {
+  TeacherCommandSnapshot,
   TeacherHubRoomCard,
   advanceRemoteMeetingToVoting,
   attemptRemoteElimination,
@@ -23,6 +26,8 @@ import {
   createRemoteRoom,
   deleteRemoteRoom,
   fetchRoomSnapshot,
+  fetchTeacherCommandSnapshot,
+  fetchTelaoPublicSnapshot,
   finalizeRemoteVoting,
   findRoomPublicByCode,
   finishRemoteRoleReveal,
@@ -34,6 +39,12 @@ import {
   resumeRemoteAfterEjection,
   sendRemoteMeetingChat,
   startRemoteMatch,
+  teacherAutoDistribute,
+  teacherBroadcastMessage,
+  teacherManageStudent,
+  teacherMoveStudent,
+  teacherRoomControl,
+  teacherSwapStudents,
   tickRemoteRoomPhase,
   triggerRemoteSabotage,
   updateRemoteRoomConfig,
@@ -63,13 +74,16 @@ export function App() {
     return false;
   });
   const [soundSettings, setSoundSettings] = useState(() => soundEngine.getSettings());
-  const [screen, setScreen] = useState<'hub' | 'telao' | 'diagnostico'>(() => {
-    if (
-      typeof window !== 'undefined' &&
-      (window.location.hash.includes('diagnostico') ||
-        window.location.pathname.endsWith('/diagnostico'))
-    ) {
-      return 'diagnostico';
+  const [screen, setScreen] = useState<'hub' | 'comando' | 'telao' | 'diagnostico'>(() => {
+    if (typeof window !== 'undefined') {
+      if (
+        window.location.hash.includes('diagnostico') ||
+        window.location.pathname.endsWith('/diagnostico')
+      ) {
+        return 'diagnostico';
+      }
+      if (window.location.hash.includes('comando')) return 'comando';
+      if (window.location.hash.includes('telao')) return 'telao';
     }
     return 'hub';
   });
@@ -86,6 +100,9 @@ export function App() {
   const [showTeacherModal, setShowTeacherModal] = useState(false);
   const [hubId, setHubId] = useState<string | null>(null);
   const [remoteHubRooms, setRemoteHubRooms] = useState<TeacherHubRoomCard[]>([]);
+  const [teacherCommandSnap, setTeacherCommandSnap] = useState<TeacherCommandSnapshot | null>(null);
+  const [telaoPublicSnap, setTelaoPublicSnap] = useState<TelaoPublicSnapshot | null>(null);
+  const [telaoLastUpdatedAt, setTelaoLastUpdatedAt] = useState<number>(() => Date.now());
   const [remoteRoomId, setRemoteRoomId] = useState<string | null>(() => {
     try {
       return sessionStorage.getItem(REMOTE_ROOM_STORAGE_KEY);
@@ -190,19 +207,29 @@ export function App() {
     return () => window.clearInterval(timer);
   }, [localRoomId, localEngine]);
 
-  // Hidrata sessão docente + resumo do Telão quando Supabase está ativo
+  // Hidrata sessão docente + Painel de Comando + resumo do Telão quando Supabase está ativo
   const refreshTeacherHub = useCallback(async () => {
     if (!isSupabaseConfigured) return;
     const status = await getTeacherAuthStatus();
     setTeacherStatus(status);
     if (status.isTeacher && !status.needsMfaChallenge) {
-      const summary = await getTeacherHubSummary();
+      const [summary, cmdSnap, telaoSnap] = await Promise.all([
+        getTeacherHubSummary(),
+        fetchTeacherCommandSnapshot().catch(() => null),
+        fetchTelaoPublicSnapshot(null).catch(() => null),
+      ]);
       clockRef.current.sync(summary.serverNow);
       setHubId(summary.hubId);
       setRemoteHubRooms(summary.rooms);
+      if (cmdSnap?.ok) setTeacherCommandSnap(cmdSnap);
+      if (telaoSnap?.ok) {
+        setTelaoPublicSnap(telaoSnap);
+        setTelaoLastUpdatedAt(Date.now());
+      }
     } else {
       setHubId(null);
       setRemoteHubRooms([]);
+      setTeacherCommandSnap(null);
     }
   }, []);
 
@@ -352,6 +379,7 @@ export function App() {
         missionModule: r.config.missionModule,
         completedTaskBlocks: r.completedTaskBlocks,
         totalTaskBlocks: r.totalTaskBlocks,
+        codeHidden: r.codeHidden,
       }));
   }, [remoteHubRooms, localHub]);
 
@@ -376,6 +404,11 @@ export function App() {
       return { ...prev, rooms: { ...prev.rooms, [roomId]: updater(prev.rooms[roomId]) } };
     });
   }
+
+  const localTelaoSnapshot: TelaoPublicSnapshot | null = useMemo(() => {
+    if (isSupabaseConfigured || !localHub) return null;
+    return buildLocalTelaoSnapshot(localHub);
+  }, [localHub]);
 
   return (
     <div
@@ -432,6 +465,13 @@ export function App() {
 
             {(!isSupabaseConfigured || teacherStatus.isTeacher) && (
               <>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setScreen((s) => (s === 'comando' ? 'hub' : 'comando'))}
+                >
+                  <SlidersHorizontal size={14} /> {screen === 'comando' ? 'Hub' : 'Painel Professor'}
+                </button>
                 <button
                   type="button"
                   className="btn btn-sm"
@@ -553,34 +593,11 @@ export function App() {
               </div>
             </div>
           </div>
-        ) : screen === 'telao' && !currentRoom ? (
-          <TelaoView
+        ) : screen === 'comando' && !currentRoom ? (
+          <TeacherCommandPanel
             isRemoteMode={isSupabaseConfigured}
-            connStatus={connStatus}
-            rooms={
-              isSupabaseConfigured
-                ? remoteHubRooms
-                : (localHub?.roomOrder ?? [])
-                    .map((id) => localHub?.rooms[id])
-                    .filter((r): r is MatchRoomState => Boolean(r))
-                    .map((r) => ({
-                      roomId: r.roomId,
-                      hubId: 'local-hub',
-                      code: r.code,
-                      label: r.label,
-                      phase: r.phase,
-                      config: r.config,
-                      assignedTaskIds: r.assignedTaskIds,
-                      completedTaskBlocks: r.completedTaskBlocks,
-                      totalTaskBlocks: r.totalTaskBlocks,
-                      winner: r.winner,
-                      victoryReason: r.victoryReason,
-                      playerCount: r.players.length,
-                      aliveCount: r.players.filter((p) => p.status === 'alive').length,
-                      activeBodiesCount: r.bodies.length,
-                      hasActiveSabotage: Boolean(r.activeSabotage && !r.activeSabotage.resolved),
-                    }))
-            }
+            isTeacherAuthorized={!isSupabaseConfigured || (teacherStatus.isTeacher && !teacherStatus.needsMfaChallenge)}
+            snapshot={isSupabaseConfigured ? teacherCommandSnap : null}
             localRooms={
               !isSupabaseConfigured && localHub
                 ? localHub.roomOrder
@@ -592,6 +609,15 @@ export function App() {
             onRefresh={() =>
               isSupabaseConfigured ? refreshTeacherHub() : Promise.resolve()
             }
+            onCreateRoom={async () => {
+              if (isSupabaseConfigured) {
+                const res = await createRemoteRoom();
+                if (res.ok) await refreshTeacherHub();
+              } else if (import.meta.env.DEV && localEngine && localHub) {
+                const res = localEngine.createRoom(localHub);
+                if (res.ok && res.hub) setLocalHub(res.hub);
+              }
+            }}
             onOpenRoom={(roomId) => {
               setScreen('hub');
               if (isSupabaseConfigured) setRemoteRoomId(roomId);
@@ -626,6 +652,137 @@ export function App() {
                 setLocalHub((prev) => (prev ? localEngine.deleteRoom(prev, roomId) : prev));
               }
             }}
+            onUpdateConfig={async (roomId, partial) => {
+              if (isSupabaseConfigured) {
+                await updateRemoteRoomConfig(roomId, partial);
+                await refreshTeacherHub();
+              } else if (import.meta.env.DEV && localEngine && localHub?.rooms[roomId]) {
+                updateLocalRoom(
+                  roomId,
+                  (r) => localEngine.updateRoomConfig(r, partial).state ?? r,
+                );
+              }
+            }}
+            onMoveStudent={async (playerId, targetRoomId, confirmInMatch) => {
+              if (isSupabaseConfigured) {
+                const res = await teacherMoveStudent(playerId, targetRoomId, confirmInMatch);
+                if (res.ok) await refreshTeacherHub();
+                return res;
+              }
+              if (import.meta.env.DEV && localEngine && localHub) {
+                const res = localEngine.moveStudentLocal(localHub, playerId, targetRoomId, confirmInMatch);
+                if (res.ok && res.hub) {
+                  setLocalHub(res.hub);
+                  setTelaoLastUpdatedAt(Date.now());
+                }
+                return { ok: res.ok, error: res.error };
+              }
+              return { ok: false, error: 'Motor indisponível.' };
+            }}
+            onSwapStudents={async (playerAId, playerBId, confirmInMatch) => {
+              if (isSupabaseConfigured) {
+                const res = await teacherSwapStudents(playerAId, playerBId, confirmInMatch);
+                if (res.ok) await refreshTeacherHub();
+                return res;
+              }
+              if (import.meta.env.DEV && localEngine && localHub) {
+                const res = localEngine.swapStudentsLocal(localHub, playerAId, playerBId, confirmInMatch);
+                if (res.ok && res.hub) {
+                  setLocalHub(res.hub);
+                  setTelaoLastUpdatedAt(Date.now());
+                }
+                return { ok: res.ok, error: res.error };
+              }
+              return { ok: false, error: 'Motor indisponível.' };
+            }}
+            onManageStudent={async (playerId, action, payload) => {
+              if (isSupabaseConfigured) {
+                const res = await teacherManageStudent(playerId, action, payload);
+                if (res.ok) await refreshTeacherHub();
+                return res;
+              }
+              if (import.meta.env.DEV && localEngine && localHub) {
+                const res = localEngine.manageStudentLocal(localHub, playerId, action, payload);
+                if (res.ok && res.hub) {
+                  setLocalHub(res.hub);
+                  setTelaoLastUpdatedAt(Date.now());
+                }
+                return { ok: res.ok, error: res.error };
+              }
+              return { ok: false, error: 'Motor indisponível.' };
+            }}
+            onRoomControl={async (roomId, action) => {
+              if (isSupabaseConfigured) {
+                const res = await teacherRoomControl(roomId, action);
+                if (res.ok) await refreshTeacherHub();
+                return res;
+              }
+              if (import.meta.env.DEV && localEngine && localHub) {
+                const res = localEngine.roomControlLocal(localHub, roomId, action);
+                if (res.ok && res.hub) {
+                  setLocalHub(res.hub);
+                  setTelaoLastUpdatedAt(Date.now());
+                }
+                return { ok: res.ok, error: res.error };
+              }
+              return { ok: false, error: 'Motor indisponível.' };
+            }}
+            onAutoDistribute={async () => {
+              if (isSupabaseConfigured) {
+                const res = await teacherAutoDistribute();
+                if (res.ok) await refreshTeacherHub();
+                return res;
+              }
+              if (import.meta.env.DEV && localEngine && localHub) {
+                const res = localEngine.autoDistributeLocal(localHub);
+                if (res.ok && res.hub) {
+                  setLocalHub(res.hub);
+                  setTelaoLastUpdatedAt(Date.now());
+                }
+                return { ok: res.ok, error: res.error };
+              }
+              return { ok: false, error: 'Motor indisponível.' };
+            }}
+            onBroadcastMessage={async (roomId, message, showOnTelao) => {
+              if (isSupabaseConfigured) {
+                const res = await teacherBroadcastMessage(roomId, message, showOnTelao);
+                if (res.ok) await refreshTeacherHub();
+                return res;
+              }
+              if (import.meta.env.DEV && localEngine && localHub) {
+                setLocalHub(localEngine.broadcastMessageLocal(localHub, roomId, message, showOnTelao));
+                setTelaoLastUpdatedAt(Date.now());
+                return { ok: true };
+              }
+              return { ok: false, error: 'Motor indisponível.' };
+            }}
+            onSimulateFourRoomsDemo={
+              import.meta.env.DEV && localEngine
+                ? () => {
+                    setLocalHub(localEngine.createSimulatedFourRoomDemo());
+                    setTelaoLastUpdatedAt(Date.now());
+                  }
+                : undefined
+            }
+          />
+        ) : screen === 'telao' && !currentRoom ? (
+          <TelaoView
+            snapshot={isSupabaseConfigured ? telaoPublicSnap : localTelaoSnapshot}
+            connStatus={connStatus}
+            lastUpdatedAt={telaoLastUpdatedAt}
+            reduceMotion={reduceMotion}
+            onBackHome={() => setScreen('hub')}
+            onRefresh={async () => {
+              if (isSupabaseConfigured) {
+                const telaoSnap = await fetchTelaoPublicSnapshot(hubId);
+                if (telaoSnap.ok) {
+                  setTelaoPublicSnap(telaoSnap);
+                  setTelaoLastUpdatedAt(Date.now());
+                }
+              } else {
+                setTelaoLastUpdatedAt(Date.now());
+              }
+            }}
           />
         ) : !currentRoom ? (
           <HomeHub
@@ -636,6 +793,7 @@ export function App() {
             joinStatusHint={joinStatusHint}
             rooms={hubRoomsOverview}
             onOpenTeacherAuth={() => setShowTeacherModal(true)}
+            onOpenCommandPanel={() => setScreen('comando')}
             onOpenTelao={() => setScreen('telao')}
             onOpenDiagnostics={() => setScreen('diagnostico')}
             onCreateRoom={async (label) => {

@@ -24,7 +24,7 @@ Siga esta ordem exata (12 passos curtos). Se algo falhar em qualquer passo, **co
 ## 4. Colar os 2 bundles SQL no SQL Editor
 Abra **SQL Editor → New Query** e execute nesta ordem:
 1. Cole inteiro o arquivo público `supabase/bundle_for_sql_editor.sql` e clique em **Run**.
-   - Confira nos resultados finais: **`19` tabelas com `rls_habilitado = true`**, **`total_arestas_skeld = 28`**, **`healthcheck id = 1`**.
+   - Confira nos resultados finais: **`20` tabelas com `rls_habilitado = true`**, **`total_arestas_skeld = 28`**, **`healthcheck id = 1`**.
 2. Abra uma nova aba no SQL Editor, cole inteiro o arquivo privado local **`supabase/seed_private/bundle_private.sql`** *(ignorado pelo Git, já com seu e-mail de professor preenchido)* e clique em **Run**.
    - Confira: **`total_tasks_com_gabarito = 11`**, **`total_sabotagens_com_gabarito = 2`** e **`total_professores_allowlist >= 1`**.
    - **Se o SQL Editor devolver erro:** copie a **mensagem de erro inteira** e o **trecho do SQL que falhou** — é o que o agente precisa para corrigir tudo de uma vez.

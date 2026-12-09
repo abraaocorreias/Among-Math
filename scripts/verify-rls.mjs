@@ -93,6 +93,7 @@ async function main() {
     'sabotage_audit',
     'idempotency_keys',
     'teacher_allowlist',
+    'teacher_audit_logs',
   ]) {
     await expectBlockedSelect(tbl);
   }

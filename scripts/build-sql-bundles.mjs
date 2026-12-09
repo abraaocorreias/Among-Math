@@ -20,6 +20,7 @@ export function buildSqlBundles() {
   const m2 = read('supabase/migrations/0002_seed_skeld_catalog.sql');
   const m3 = read('supabase/migrations/0003_auth_and_snapshot_rpc.sql');
   const m4 = read('supabase/migrations/0004_game_rpcs.sql');
+  const m5 = read('supabase/migrations/0005_teacher_panel_and_telao.sql');
 
   const publicBundle = `-- ============================================================================
 -- BUNDLE ÚNICO PARA O SQL EDITOR DO SUPABASE (PÚBLICO / SEM GABARITOS)
@@ -27,17 +28,20 @@ export function buildSqlBundles() {
 -- Execute este arquivo ANTES de colar supabase/seed_private/bundle_private.sql.
 -- ============================================================================
 
--- >>> SEÇÃO 1/4: 0001_schema_and_rls.sql <<<
+-- >>> SEÇÃO 1/5: 0001_schema_and_rls.sql <<<
 ${m1}
 
--- >>> SEÇÃO 2/4: 0002_seed_skeld_catalog.sql <<<
+-- >>> SEÇÃO 2/5: 0002_seed_skeld_catalog.sql <<<
 ${m2}
 
--- >>> SEÇÃO 3/4: 0003_auth_and_snapshot_rpc.sql <<<
+-- >>> SEÇÃO 3/5: 0003_auth_and_snapshot_rpc.sql <<<
 ${m3}
 
--- >>> SEÇÃO 4/4: 0004_game_rpcs.sql <<<
+-- >>> SEÇÃO 4/5: 0004_game_rpcs.sql <<<
 ${m4}
+
+-- >>> SEÇÃO 5/5: 0005_teacher_panel_and_telao.sql <<<
+${m5}
 
 -- ============================================================================
 -- VERIFICAÇÃO FINAL AUTOMÁTICA (confira os resultados na aba Results)

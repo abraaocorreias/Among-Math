@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Activity, ArrowRight, Lock, Monitor, Plus, Rocket, Trash2, Users } from 'lucide-react';
+import { Activity, ArrowRight, Lock, Monitor, Plus, Rocket, SlidersHorizontal, Trash2, Users } from 'lucide-react';
 import { GAME_ASSETS } from '../data/assets';
 import { MAX_PLAYERS_HARD, MAX_ROOMS } from '../engine/rules';
 import { MODULE_METADATA } from '../data/tasksCatalog';
@@ -15,6 +15,7 @@ export interface HubRoomOverview {
   completedTaskBlocks?: number;
   totalTaskBlocks?: number;
   hasActiveSabotage?: boolean;
+  codeHidden?: boolean;
 }
 
 interface HomeHubProps {
@@ -23,6 +24,7 @@ interface HomeHubProps {
   joinStatusHint?: string | null;
   rooms: HubRoomOverview[];
   onOpenTeacherAuth: () => void;
+  onOpenCommandPanel?: () => void;
   onOpenTelao: () => void;
   onOpenDiagnostics: () => void;
   onCreateRoom: (label?: string) => Promise<void> | void;
@@ -37,6 +39,7 @@ export function HomeHub({
   joinStatusHint,
   rooms,
   onOpenTeacherAuth,
+  onOpenCommandPanel,
   onOpenTelao,
   onOpenDiagnostics,
   onCreateRoom,
@@ -186,8 +189,13 @@ export function HomeHub({
               {isRemoteMode ? 'Telão do Professor — Salas da Turma' : 'Salas Independentes Disponíveis'}
             </h2>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button type="button" className="btn btn-primary btn-sm" onClick={onOpenTelao}>
-                <Monitor size={14} /> Abrir Telão Completo
+              {onOpenCommandPanel && (
+                <button type="button" className="btn btn-primary btn-sm" onClick={onOpenCommandPanel}>
+                  <SlidersHorizontal size={14} /> Painel de Comando
+                </button>
+              )}
+              <button type="button" className="btn btn-sm" onClick={onOpenTelao}>
+                <Monitor size={14} /> Abrir Telão (Projetor)
               </button>
               <button type="button" className="btn btn-sm" onClick={onOpenDiagnostics}>
                 <Activity size={14} /> Diagnóstico
@@ -226,7 +234,7 @@ export function HomeHub({
                           {room.label}
                         </div>
                         <div className="tabular" style={{ fontSize: '0.86rem', color: '#FFD60A', fontWeight: 700 }}>
-                          Código: {room.code}
+                          Código: {room.codeHidden ? 'OCULTO' : room.code}
                         </div>
                       </div>
                       <span

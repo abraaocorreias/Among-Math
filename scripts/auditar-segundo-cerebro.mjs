@@ -286,6 +286,33 @@ export function runAudit() {
     passedChecks.push('Payload de posição por setor sanitizado (role explicitamente rejeitado).');
   }
 
+  // Eliminatório: Telão público nunca pode expor papel, killer ou gabarito
+  const telaoViewText = fs.readFileSync(path.join(ROOT_DIR, 'src/pages/TelaoView.tsx'), 'utf8');
+  const telaoScoringText = fs.readFileSync(path.join(ROOT_DIR, 'src/engine/telaoScoring.ts'), 'utf8');
+  const mig0005Text = fs.readFileSync(
+    path.join(ROOT_DIR, 'supabase/migrations/0005_teacher_panel_and_telao.sql'),
+    'utf8',
+  );
+  const telaoRpcMatch = mig0005Text.match(
+    /create or replace function public\.get_telao_public_snapshot[\s\S]*?\$\$\s*;/,
+  );
+  const telaoRpcBody = telaoRpcMatch ? telaoRpcMatch[0] : '';
+
+  const telaoLeak =
+    /\b(rolesByPlayer|triggeredByPlayerId|killerId|localAnswerKeys)\b/.test(telaoViewText) ||
+    /\.secrets\b/.test(telaoViewText) ||
+    /\b(triggeredByPlayerId|killerId|task_answer_keys)\b/.test(telaoScoringText) ||
+    !telaoRpcBody ||
+    /'role'\s*,|'killer|'triggered_by|task_answer_keys/.test(telaoRpcBody);
+
+  if (telaoLeak) {
+    failures.push(
+      'ELIMINATÓRIO: possível vazamento de papel, killer ou gabarito na UI/RPC do Telão público.',
+    );
+  } else {
+    passedChecks.push('Telão público validado sem spoilers (zero papéis individuais, killer ou gabarito).');
+  }
+
   for (const f of tracked) {
     if (forbiddenPaths.some((rx) => rx.test(f))) {
       failures.push(`ELIMINATÓRIO: arquivo privado rastreado no Git: ${f}`);

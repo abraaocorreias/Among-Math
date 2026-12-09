@@ -1049,11 +1049,13 @@ export function resetRoomToLobby(room: MatchRoomState): MatchRoomState {
   return {
     ...room,
     phase: 'lobby',
+    isPaused: false,
     players: room.players.map((p) => ({
       ...p,
       sectorId: 'cafeteria',
       status: 'alive',
       hasReportedBody: false,
+      isAbsent: false,
       emergencyCallsUsed: 0,
       completedTaskIds: [],
       fakeTaskIds: [],
@@ -1077,4 +1079,452 @@ export function resetRoomToLobby(room: MatchRoomState): MatchRoomState {
       Date.now(),
     ),
   };
+}
+
+function pickFreeSuitLocal(room: MatchRoomState, preferred: string): string {
+  const used = new Set(room.players.map((p) => p.suitColorId));
+  if (!used.has(preferred)) return preferred;
+  return SUIT_COLORS.find((c) => !used.has(c.id))?.id ?? preferred;
+}
+
+export function moveStudentLocal(
+  hub: LocalHubState,
+  playerId: string,
+  targetRoomId: string,
+  confirmInMatch = false,
+): { ok: boolean; error?: string; hub?: LocalHubState } {
+  const srcRoom = Object.values(hub.rooms).find((r) =>
+    r.players.some((p) => p.id === playerId),
+  );
+  const dstRoom = hub.rooms[targetRoomId];
+  if (!srcRoom || !dstRoom) {
+    return { ok: false, error: 'Sala de origem ou destino não encontrada.' };
+  }
+  if (srcRoom.roomId === dstRoom.roomId) return { ok: true, hub };
+  if (dstRoom.players.length >= MAX_PLAYERS_HARD) {
+    return { ok: false, error: 'Sala de destino está lotada (15/15).' };
+  }
+
+  const player = srcRoom.players.find((p) => p.id === playerId)!;
+  if (srcRoom.phase !== 'lobby' || dstRoom.phase !== 'lobby') {
+    if (!confirmInMatch) {
+      return { ok: false, error: 'Confirme a movimentação em partida em andamento.' };
+    }
+    if (
+      ['meeting_discussion', 'meeting_voting', 'meeting_result'].includes(srcRoom.phase) ||
+      ['meeting_discussion', 'meeting_voting', 'meeting_result'].includes(dstRoom.phase)
+    ) {
+      return { ok: false, error: 'Não é permitido mover durante reunião ou votação.' };
+    }
+    const role = srcRoom.secrets[player.id]?.role;
+    if (role === 'impostor' && player.status === 'alive') {
+      const remImp = srcRoom.players.filter(
+        (p) => p.id !== player.id && p.status === 'alive' && srcRoom.secrets[p.id]?.role === 'impostor',
+      ).length;
+      if (remImp < 1) {
+        return { ok: false, error: 'Mover o último impostor vivo encerraria a sala de origem.' };
+      }
+    }
+  }
+
+  const nextSuit = pickFreeSuitLocal(dstRoom, player.suitColorId);
+  const movedPlayer: PlayerPublic = {
+    ...player,
+    suitColorId: nextSuit,
+    sectorId: 'cafeteria',
+    hasVotedCurrentMeeting: false,
+  };
+
+  const nextSrcSecrets = { ...srcRoom.secrets };
+  const secretEntry = nextSrcSecrets[player.id];
+  delete nextSrcSecrets[player.id];
+
+  const nextDstSecrets = { ...dstRoom.secrets };
+  if (secretEntry) nextDstSecrets[player.id] = secretEntry;
+
+  return {
+    ok: true,
+    hub: {
+      ...hub,
+      rooms: {
+        ...hub.rooms,
+        [srcRoom.roomId]: {
+          ...srcRoom,
+          players: srcRoom.players.filter((p) => p.id !== player.id),
+          secrets: nextSrcSecrets,
+        },
+        [dstRoom.roomId]: {
+          ...dstRoom,
+          players: [...dstRoom.players, movedPlayer],
+          secrets: nextDstSecrets,
+        },
+      },
+    },
+  };
+}
+
+export function swapStudentsLocal(
+  hub: LocalHubState,
+  playerAId: string,
+  playerBId: string,
+  confirmInMatch = false,
+): { ok: boolean; error?: string; hub?: LocalHubState } {
+  const roomA = Object.values(hub.rooms).find((r) => r.players.some((p) => p.id === playerAId));
+  const roomB = Object.values(hub.rooms).find((r) => r.players.some((p) => p.id === playerBId));
+  if (!roomA || !roomB) return { ok: false, error: 'Aluno não encontrado.' };
+  if (roomA.roomId === roomB.roomId) return { ok: false, error: 'Ambos já estão na mesma sala.' };
+
+  const pA = roomA.players.find((p) => p.id === playerAId)!;
+  const pB = roomB.players.find((p) => p.id === playerBId)!;
+
+  if (roomA.phase !== 'lobby' || roomB.phase !== 'lobby') {
+    if (!confirmInMatch) return { ok: false, error: 'Confirme a troca durante a partida.' };
+    if (
+      ['meeting_discussion', 'meeting_voting', 'ejection'].includes(roomA.phase) ||
+      ['meeting_discussion', 'meeting_voting', 'ejection'].includes(roomB.phase)
+    ) {
+      return { ok: false, error: 'Troca bloqueada durante reunião/votação.' };
+    }
+    if (roomA.secrets[pA.id]?.role !== roomB.secrets[pB.id]?.role) {
+      return { ok: false, error: 'Em partida, só troque alunos com o mesmo papel.' };
+    }
+  }
+
+  const nextSecretsA = { ...roomA.secrets };
+  const nextSecretsB = { ...roomB.secrets };
+  const secA = nextSecretsA[pA.id];
+  const secB = nextSecretsB[pB.id];
+  delete nextSecretsA[pA.id];
+  delete nextSecretsB[pB.id];
+  if (secB) nextSecretsA[pB.id] = secB;
+  if (secA) nextSecretsB[pA.id] = secA;
+
+  return {
+    ok: true,
+    hub: {
+      ...hub,
+      rooms: {
+        ...hub.rooms,
+        [roomA.roomId]: {
+          ...roomA,
+          players: roomA.players.map((p) =>
+            p.id === pA.id ? { ...pB, suitColorId: pA.suitColorId, sectorId: 'cafeteria' } : p,
+          ),
+          secrets: nextSecretsA,
+        },
+        [roomB.roomId]: {
+          ...roomB,
+          players: roomB.players.map((p) =>
+            p.id === pB.id ? { ...pA, suitColorId: pB.suitColorId, sectorId: 'cafeteria' } : p,
+          ),
+          secrets: nextSecretsB,
+        },
+      },
+    },
+  };
+}
+
+export function manageStudentLocal(
+  hub: LocalHubState,
+  playerId: string,
+  action: 'rename' | 'kick' | 'set_absent' | 'set_suit' | 'replace',
+  payload: Record<string, unknown> = {},
+): { ok: boolean; error?: string; hub?: LocalHubState } {
+  const room = Object.values(hub.rooms).find((r) => r.players.some((p) => p.id === playerId));
+  if (!room) return { ok: false, error: 'Aluno não encontrado.' };
+
+  let nextPlayers = [...room.players];
+  const nextSecrets = { ...room.secrets };
+
+  if (action === 'rename') {
+    const newName = String(payload.name ?? '').trim().slice(0, 22);
+    if (newName.length < 2) return { ok: false, error: 'Nome inválido (mín. 2 letras).' };
+    nextPlayers = nextPlayers.map((p) => (p.id === playerId ? { ...p, name: newName } : p));
+  } else if (action === 'kick') {
+    nextPlayers = nextPlayers.filter((p) => p.id !== playerId);
+    delete nextSecrets[playerId];
+  } else if (action === 'set_absent') {
+    const abs = Boolean(payload.isAbsent ?? true);
+    nextPlayers = nextPlayers.map((p) =>
+      p.id === playerId
+        ? { ...p, isAbsent: abs, connectionStatus: abs ? 'offline' : 'online' }
+        : p,
+    );
+  } else if (action === 'set_suit') {
+    const suit = String(payload.suitColorId ?? '');
+    if (nextPlayers.some((p) => p.id !== playerId && p.suitColorId === suit)) {
+      return { ok: false, error: 'Cor já em uso nesta equipe.' };
+    }
+    nextPlayers = nextPlayers.map((p) => (p.id === playerId ? { ...p, suitColorId: suit } : p));
+  } else if (action === 'replace') {
+    const newName = String(payload.newName ?? '').trim().slice(0, 22);
+    const mode = payload.mode === 'restart' ? 'restart' : 'inherit';
+    if (newName.length < 2) return { ok: false, error: 'Informe o nome do substituto.' };
+    nextPlayers = nextPlayers.map((p) => {
+      if (p.id !== playerId) return p;
+      if (mode === 'restart') {
+        return {
+          ...p,
+          name: newName,
+          isAbsent: false,
+          connectionStatus: 'reconnecting',
+          status: 'alive',
+          sectorId: 'cafeteria',
+          completedTaskIds: [],
+          fakeTaskIds: [],
+        };
+      }
+      return { ...p, name: newName, isAbsent: false, connectionStatus: 'reconnecting' };
+    });
+  }
+
+  return {
+    ok: true,
+    hub: {
+      ...hub,
+      rooms: {
+        ...hub.rooms,
+        [room.roomId]: { ...room, players: nextPlayers, secrets: nextSecrets },
+      },
+    },
+  };
+}
+
+export function roomControlLocal(
+  hub: LocalHubState,
+  roomId: string,
+  action:
+    | 'pause'
+    | 'resume'
+    | 'end_match'
+    | 'lock_join'
+    | 'unlock_join'
+    | 'hide_code'
+    | 'show_code'
+    | 'resolve_sabotage'
+    | 'force_meeting'
+    | 'skip_vote'
+    | 'extend_timer',
+  now = Date.now(),
+): { ok: boolean; error?: string; hub?: LocalHubState } {
+  const room = hub.rooms[roomId];
+  if (!room) return { ok: false, error: 'Sala não encontrada.' };
+
+  let next = { ...room };
+  if (action === 'pause') next.isPaused = true;
+  else if (action === 'resume') next.isPaused = false;
+  else if (action === 'end_match') {
+    next.phase = 'ended';
+    next.winner = 'crewmate';
+    next.victoryReason = 'Partida encerrada pelo professor.';
+    next.isPaused = false;
+  } else if (action === 'lock_join') next.joinLocked = true;
+  else if (action === 'unlock_join') next.joinLocked = false;
+  else if (action === 'hide_code') next.codeHidden = true;
+  else if (action === 'show_code') next.codeHidden = false;
+  else if (action === 'resolve_sabotage' && next.activeSabotage) {
+    next.activeSabotage = { ...next.activeSabotage, resolved: true };
+  } else if (action === 'force_meeting' && next.players[0]) {
+    const res = startMeeting(next, next.players[0].id, 'emergency_button', undefined, now);
+    if (res.ok && res.state) next = res.state;
+  } else if (action === 'skip_vote') {
+    next.phase = 'playing';
+    next.meeting = null;
+  } else if (action === 'extend_timer') {
+    if (next.meeting) {
+      next.meeting = {
+        ...next.meeting,
+        discussionEndsAt: next.meeting.discussionEndsAt + 30_000,
+        votingEndsAt: next.meeting.votingEndsAt + 30_000,
+      };
+    }
+    if (next.activeSabotage && !next.activeSabotage.resolved) {
+      next.activeSabotage = {
+        ...next.activeSabotage,
+        expiresAt: next.activeSabotage.expiresAt + 30_000,
+      };
+    }
+  }
+
+  return {
+    ok: true,
+    hub: { ...hub, rooms: { ...hub.rooms, [roomId]: next } },
+  };
+}
+
+export function autoDistributeLocal(hub: LocalHubState): {
+  ok: boolean;
+  error?: string;
+  hub?: LocalHubState;
+} {
+  const lobbyIds = hub.roomOrder.filter((id) => hub.rooms[id]?.phase === 'lobby');
+  if (lobbyIds.length < 2) {
+    return { ok: false, error: 'Precisa de pelo menos 2 salas no Lobby para distribuir.' };
+  }
+
+  const allPlayers = lobbyIds.flatMap((id) => hub.rooms[id].players);
+  const shuffled = [...allPlayers].sort(() => Math.random() - 0.5);
+  const buckets: Record<string, PlayerPublic[]> = Object.fromEntries(
+    lobbyIds.map((id) => [id, []]),
+  );
+
+  shuffled.forEach((p, i) => {
+    const targetId = lobbyIds[i % lobbyIds.length];
+    const used = new Set(buckets[targetId].map((x) => x.suitColorId));
+    const suit = used.has(p.suitColorId)
+      ? SUIT_COLORS.find((c) => !used.has(c.id))?.id ?? p.suitColorId
+      : p.suitColorId;
+    buckets[targetId].push({ ...p, suitColorId: suit, sectorId: 'cafeteria' });
+  });
+
+  const nextRooms = { ...hub.rooms };
+  for (const id of lobbyIds) {
+    const r = nextRooms[id];
+    const pls = buckets[id];
+    nextRooms[id] = {
+      ...r,
+      players: pls,
+      config: { ...r.config, impostorCount: getDefaultImpostorCount(pls.length) },
+    };
+  }
+
+  return { ok: true, hub: { ...hub, rooms: nextRooms } };
+}
+
+export function broadcastMessageLocal(
+  hub: LocalHubState,
+  roomId: string | null,
+  message: string,
+  showOnTelao = true,
+): LocalHubState {
+  const clean = message.trim().slice(0, 180) || null;
+  const nextRooms = { ...hub.rooms };
+  for (const id of hub.roomOrder) {
+    if (!roomId || id === roomId) {
+      nextRooms[id] = {
+        ...nextRooms[id],
+        broadcastMessage: clean,
+        broadcastShowOnTelao: showOnTelao,
+      };
+    }
+  }
+  return { ...hub, rooms: nextRooms };
+}
+
+/**
+ * Simulador rápido de 4 equipes (~38 alunos) em estados diferentes para testar Painel e Telão.
+ */
+export function createSimulatedFourRoomDemo(now = Date.now()): LocalHubState {
+  let hub = createInitialHubState();
+  hub = createRoom(hub, 'Equipe Beta (Sala 2)').hub!;
+  hub = createRoom(hub, 'Equipe Gama (Sala 3)').hub!;
+  hub = createRoom(hub, 'Equipe Delta (Sala 4)').hub!;
+
+  const counts = [10, 9, 10, 9]; // 38 alunos
+  const rooms = { ...hub.rooms };
+
+  const placeAtSector = (room: MatchRoomState, playerId: string, sectorId: RoomSectorId): MatchRoomState => ({
+    ...room,
+    players: room.players.map((p) => (p.id === playerId ? { ...p, sectorId } : p)),
+  });
+
+  const demoSolve = (room: MatchRoomState, playerId: string, taskId: string, ts: number): MatchRoomState => {
+    const task = TASKS_CATALOG[taskId];
+    if (!task) return room;
+    const positioned = placeAtSector(room, playerId, task.sectorId);
+    return completeTask(positioned, playerId, taskId, ts).state ?? positioned;
+  };
+
+  const solveFraction = (
+    room: MatchRoomState,
+    crewList: PlayerPublic[],
+    fraction: number,
+    baseTs: number,
+  ): MatchRoomState => {
+    const pairs: Array<{ pid: string; tid: string }> = [];
+    for (const c of crewList) {
+      for (const tid of room.assignedTaskIds) {
+        pairs.push({ pid: c.id, tid });
+      }
+    }
+    const targetCount =
+      fraction >= 1 ? pairs.length : Math.min(pairs.length, Math.ceil(pairs.length * fraction));
+    let cur = room;
+    for (let i = 0; i < targetCount; i++) {
+      if (cur.phase !== 'playing') break;
+      cur = demoSolve(cur, pairs[i].pid, pairs[i].tid, baseTs + i * 1000);
+    }
+    return cur;
+  };
+
+  hub.roomOrder.forEach((rid, idx) => {
+    let r = populateDemoPlayers(rooms[rid], counts[idx]).state!;
+    r = startMatch(r, now - 240_000).state!;
+    r = finishRoleReveal(r);
+
+    const crew = r.players.filter((p) => r.secrets[p.id]?.role === 'crewmate');
+    const imp = r.players.filter((p) => r.secrets[p.id]?.role === 'impostor');
+
+    if (idx === 0) {
+      // Equipe Alfa: Jogando, ~71% (5/7 blocos) + logs pedagógicos
+      r = solveFraction(r, crew, 0.74, now - 180_000);
+      r = recordTaskAttempt(r, {
+        playerId: crew[1].id,
+        taskId: 'motores_abastecer',
+        isCorrect: false,
+        errorCategory: 'multiplicacao',
+      });
+      r = recordTaskAttempt(r, {
+        playerId: crew[3].id,
+        taskId: 'eletrica_nivel1',
+        isCorrect: false,
+        errorCategory: 'montagem',
+        shortCircuitDetected: true,
+      });
+    } else if (idx === 1) {
+      // Equipe Beta: ~28% (2/7 blocos), Sabotagem ativa na Elétrica + 1 aluno offline
+      r = solveFraction(r, crew, 0.32, now - 160_000);
+      r = recordTaskAttempt(r, {
+        playerId: crew[2].id,
+        taskId: 'comunicacoes_sombras',
+        isCorrect: false,
+        errorCategory: 'divisao',
+      });
+      r = triggerSabotage(r, imp[0].id, 'sabotage_eletrica', now - 10_000).state ?? r;
+      r.players[3] = { ...r.players[3], connectionStatus: 'reconnecting' };
+    } else if (idx === 2) {
+      // Equipe Gama: ~43% (3/7 blocos), Em reunião de votação após eliminação
+      r = solveFraction(r, crew, 0.45, now - 170_000);
+      r = recordTaskAttempt(r, {
+        playerId: crew[2].id,
+        taskId: 'hangares_nivel3',
+        isCorrect: false,
+        errorCategory: 'montagem',
+        shortCircuitDetected: true,
+      });
+      r = placeAtSector(r, imp[0].id, 'medbay');
+      r = placeAtSector(r, crew[0].id, 'medbay');
+      r = attemptElimination(r, imp[0].id, crew[0].id, now - 40_000).state ?? r;
+      r = placeAtSector(r, crew[1].id, 'medbay');
+      if (r.bodies[0]) {
+        r = startMeeting(r, crew[1].id, 'body_report', r.bodies[0].id, now - 30_000).state ?? r;
+        r = advanceMeetingToVoting(r);
+      }
+    } else if (idx === 3) {
+      // Equipe Delta: 100% (7/7 blocos) — Vitória da Tripulação!
+      r = solveFraction(r, crew, 1, now - 190_000);
+      r = recordTaskAttempt(r, {
+        playerId: crew[0].id,
+        taskId: 'cafeteria_falsa_proporcao',
+        isCorrect: false,
+        errorCategory: 'conceito',
+      });
+    }
+
+    r.broadcastMessage = 'Foco na coluna correta do Painel 2×2!';
+    r.broadcastShowOnTelao = true;
+    rooms[rid] = r;
+  });
+
+  return { rooms, roomOrder: hub.roomOrder };
 }

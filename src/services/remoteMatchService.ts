@@ -1,7 +1,9 @@
 import { getSupabaseClient } from './supabaseClient';
 import { emitRoomBroadcast } from './realtimeAdapter';
+import { TelaoPublicSnapshot } from '../engine/telaoScoring';
 import {
   MatchRoomState,
+  PlayerRole,
   PlayerSecret,
   RoomConfig,
   RoomSectorId,
@@ -475,4 +477,170 @@ export async function probeSupabaseDiagnostics(): Promise<DiagnosticProbeResult>
     realtimeChannelOk,
     realtimeError,
   };
+}
+
+export interface TeacherCommandPlayer {
+  id: string;
+  name: string;
+  suitColorId: string;
+  sectorId: RoomSectorId;
+  status: MatchRoomState['players'][number]['status'];
+  connectionStatus: MatchRoomState['players'][number]['connectionStatus'];
+  isAbsent: boolean;
+  replaceable: boolean;
+  role: PlayerRole | null;
+  creditedTasks: number;
+}
+
+export interface TeacherCommandRoom {
+  roomId: string;
+  code: string;
+  label: string;
+  phase: MatchRoomState['phase'];
+  isPaused: boolean;
+  joinLocked: boolean;
+  codeHidden: boolean;
+  broadcastMessage: string | null;
+  config: RoomConfig;
+  completedTaskBlocks: number;
+  totalTaskBlocks: number;
+  winner: PlayerRole | null;
+  victoryReason: string | null;
+  startedAt: number | null;
+  activeSabotage: {
+    id: SabotageId;
+    sectorId: RoomSectorId;
+    title: string;
+    expiresAt: number;
+  } | null;
+  players: TeacherCommandPlayer[];
+}
+
+export interface TeacherCommandSnapshot {
+  ok: boolean;
+  serverNow: number;
+  hubId: string;
+  rooms: TeacherCommandRoom[];
+  auditLogs: Array<{
+    id: string;
+    action: string;
+    roomId: string | null;
+    details: Record<string, unknown>;
+    timestamp: number;
+  }>;
+}
+
+export async function fetchTeacherCommandSnapshot(): Promise<TeacherCommandSnapshot> {
+  const client = getSupabaseClient();
+  const { data, error } = await client.rpc('teacher_get_command_snapshot');
+  if (error) throw new Error(error.message);
+  return data as TeacherCommandSnapshot;
+}
+
+export async function fetchTelaoPublicSnapshot(
+  hubId: string | null = null,
+): Promise<TelaoPublicSnapshot> {
+  const client = getSupabaseClient();
+  const { data, error } = await client.rpc('get_telao_public_snapshot', {
+    p_hub_id: hubId,
+  });
+  if (error) throw new Error(error.message);
+  return data as TelaoPublicSnapshot;
+}
+
+export async function teacherMoveStudent(
+  playerId: string,
+  targetRoomId: string,
+  confirmInMatch = false,
+): Promise<{ ok: boolean; error?: string }> {
+  const client = getSupabaseClient();
+  const { data, error } = await client.rpc('teacher_move_student', {
+    p_player_id: playerId,
+    p_target_room_id: targetRoomId,
+    p_confirm_in_match: confirmInMatch,
+  });
+  if (error) return { ok: false, error: error.message };
+  return data as { ok: boolean; error?: string };
+}
+
+export async function teacherSwapStudents(
+  playerAId: string,
+  playerBId: string,
+  confirmInMatch = false,
+): Promise<{ ok: boolean; error?: string }> {
+  const client = getSupabaseClient();
+  const { data, error } = await client.rpc('teacher_swap_students', {
+    p_player_a_id: playerAId,
+    p_player_b_id: playerBId,
+    p_confirm_in_match: confirmInMatch,
+  });
+  if (error) return { ok: false, error: error.message };
+  return data as { ok: boolean; error?: string };
+}
+
+export async function teacherManageStudent(
+  playerId: string,
+  action: 'rename' | 'kick' | 'set_absent' | 'set_suit' | 'replace',
+  payload: Record<string, unknown> = {},
+): Promise<{ ok: boolean; error?: string }> {
+  const client = getSupabaseClient();
+  const { data, error } = await client.rpc('teacher_manage_student', {
+    p_player_id: playerId,
+    p_action: action,
+    p_payload: payload,
+  });
+  if (error) return { ok: false, error: error.message };
+  return data as { ok: boolean; error?: string };
+}
+
+export async function teacherRoomControl(
+  roomId: string,
+  action:
+    | 'pause'
+    | 'resume'
+    | 'end_match'
+    | 'lock_join'
+    | 'unlock_join'
+    | 'hide_code'
+    | 'show_code'
+    | 'resolve_sabotage'
+    | 'force_meeting'
+    | 'skip_vote'
+    | 'extend_timer',
+  payload: Record<string, unknown> = {},
+): Promise<{ ok: boolean; error?: string }> {
+  const client = getSupabaseClient();
+  const { data, error } = await client.rpc('teacher_room_control', {
+    p_room_id: roomId,
+    p_action: action,
+    p_payload: payload,
+  });
+  if (error) return { ok: false, error: error.message };
+  return data as { ok: boolean; error?: string };
+}
+
+export async function teacherAutoDistribute(): Promise<{
+  ok: boolean;
+  error?: string;
+  playersDistributed?: number;
+}> {
+  const client = getSupabaseClient();
+  const { data, error } = await client.rpc('teacher_auto_distribute');
+  if (error) return { ok: false, error: error.message };
+  return data as { ok: boolean; error?: string; playersDistributed?: number };
+}
+
+export async function teacherBroadcastMessage(
+  roomId: string | null,
+  message: string,
+  showOnTelao = true,
+): Promise<{ ok: boolean; error?: string }> {
+  const client = getSupabaseClient();
+  const { data, error } = await client.rpc('teacher_broadcast_message', {
+    p_room_id: roomId,
+    p_message: message,
+    p_show_on_telao: showOnTelao,
+  });
+  if (error) return { ok: false, error: error.message };
+  return data as { ok: boolean; error?: string };
 }

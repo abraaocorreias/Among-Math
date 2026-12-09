@@ -8,6 +8,7 @@ import {
 import { ConnectionStatus, RoomSectorId } from '../types/game';
 
 export const MOVE_DEBOUNCE_MS = 600;
+export const TELAO_THROTTLE_MS = 2000;
 
 /**
  * Sincronizador de relógio com o Postgres para evitar drift/clock skew nos Chromebooks.
@@ -170,7 +171,8 @@ export async function emitRoomBroadcast(
 
 /**
  * Canal único agregado do Telão do professor (`telao:<hubId>`, 1 WebSocket para até 4 salas).
- * Reidrata automaticamente quando a aba volta do segundo plano ou a rede reconecta.
+ * Aplica throttle de no máximo 1 atualização agregada a cada 2s (TELAO_THROTTLE_MS),
+ * disparando imediatamente em eventos críticos (reunião, sabotagem, vitória).
  */
 export function subscribeTeacherTelaoChannel(
   hubId: string,
@@ -178,12 +180,44 @@ export function subscribeTeacherTelaoChannel(
   onStatusChange?: (status: ConnectionStatus) => void,
 ): () => void {
   const client = getSupabaseClient();
+  let lastTriggerAt = 0;
+  let pendingTimer: number | null = null;
+
+  const scheduleUpdate = (immediate = false) => {
+    const now = Date.now();
+    if (immediate || now - lastTriggerAt >= TELAO_THROTTLE_MS) {
+      if (pendingTimer !== null) {
+        window.clearTimeout(pendingTimer);
+        pendingTimer = null;
+      }
+      lastTriggerAt = now;
+      onSummaryDirty();
+      return;
+    }
+    if (pendingTimer === null) {
+      const waitMs = TELAO_THROTTLE_MS - (now - lastTriggerAt);
+      pendingTimer = window.setTimeout(() => {
+        pendingTimer = null;
+        lastTriggerAt = Date.now();
+        onSummaryDirty();
+      }, waitMs);
+    }
+  };
+
   const channel = client
     .channel(`telao:${hubId}`, { config: { private: true } })
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'rooms', filter: `hub_id=eq.${hubId}` },
-      () => onSummaryDirty(),
+      (payload) => {
+        const nextRow = payload.new as { phase?: string; winner?: string | null } | undefined;
+        const critical =
+          nextRow?.phase === 'ended' ||
+          nextRow?.phase === 'meeting_discussion' ||
+          nextRow?.phase === 'meeting_voting' ||
+          Boolean(nextRow?.winner);
+        scheduleUpdate(critical);
+      },
     )
     .subscribe((status) => {
       if (status === 'SUBSCRIBED') {
@@ -197,12 +231,12 @@ export function subscribeTeacherTelaoChannel(
 
   const handleResume = () => {
     if (document.visibilityState === 'visible' && navigator.onLine) {
-      onSummaryDirty();
+      scheduleUpdate(true);
     }
   };
   const handleOnline = () => {
     onStatusChange?.('reconnecting');
-    onSummaryDirty();
+    scheduleUpdate(true);
   };
   const handleOffline = () => {
     onStatusChange?.('offline');
@@ -213,6 +247,7 @@ export function subscribeTeacherTelaoChannel(
   window.addEventListener('offline', handleOffline);
 
   return () => {
+    if (pendingTimer !== null) window.clearTimeout(pendingTimer);
     document.removeEventListener('visibilitychange', handleResume);
     window.removeEventListener('online', handleOnline);
     window.removeEventListener('offline', handleOffline);

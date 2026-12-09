@@ -193,6 +193,7 @@ Substitua ou vincule pelo índice da sua pasta principal no Google Drive:
 
 ## Critérios Eliminatórios (nota vai a zero e reprova no \`/auditar\`)
 - Papel \`role\` ou \`secrets\` presente em payload de posição Broadcast (\`positionSync.ts\` / \`realtimeAdapter.ts\`).
+- Qualquer papel (\`role\`/\`secrets\`), atribuição de eliminação (\`killer\`/\`triggeredBy\`) ou gabarito no payload/RPC/UI do Telão (\`get_telao_public_snapshot\`, \`telaoScoring.ts\`, \`TelaoView.tsx\`).
 - Qualquer chave secreta administrativa (\`admin role key\`), token JWT real, URL real de projeto Supabase ou credencial em arquivo rastreado, bundle \`dist/\` ou doc exportado.
 - Qualquer gabarito real de task/sabotagem em arquivo rastreado ou no bundle \`dist/assets/*.js\`.
 - Arquivos privados (\`docs-private/\`, \`supabase/seed_private/\`, \`segundo-cerebro-out/\`, \`ERROS.md\`, \`seed_fake_local.sql\`, \`.env\`) rastreados pelo Git.

@@ -5,6 +5,7 @@ import schemaSql from '../../supabase/migrations/0001_schema_and_rls.sql?raw';
 import seedPublicSql from '../../supabase/migrations/0002_seed_skeld_catalog.sql?raw';
 import authSnapSql from '../../supabase/migrations/0003_auth_and_snapshot_rpc.sql?raw';
 import rpcsSql from '../../supabase/migrations/0004_game_rpcs.sql?raw';
+import teacherTelaoSql from '../../supabase/migrations/0005_teacher_panel_and_telao.sql?raw';
 import { SKELD_CORRIDORS } from '../data/skeldMap';
 import { SABOTAGES_CATALOG, TASKS_CATALOG } from '../data/tasksCatalog';
 
@@ -132,9 +133,12 @@ describe('Auditoria do Schema SQL, RLS e Gabaritos Fora do Repositório Público
   });
 
   it('nunca expõe ou referencia chave administrativa secreta nas migrações', () => {
-    const combined = `${schemaSql}\n${seedPublicSql}\n${authSnapSql}\n${rpcsSql}`.toLowerCase();
+    const combined = `${schemaSql}\n${seedPublicSql}\n${authSnapSql}\n${rpcsSql}\n${teacherTelaoSql}`.toLowerCase();
     const forbiddenRole = ['service', 'role'].join('_');
     expect(combined).not.toContain(forbiddenRole);
+    expect(teacherTelaoSql).toContain('public.teacher_audit_logs');
+    expect(teacherTelaoSql).toContain('public.get_telao_public_snapshot');
+    expect(teacherTelaoSql).toContain('public.teacher_get_command_snapshot');
     // Garante que catálogo público está íntegro com 11 tasks e 2 sabotagens
     expect(Object.keys(TASKS_CATALOG)).toHaveLength(11);
     expect(Object.keys(SABOTAGES_CATALOG)).toHaveLength(2);

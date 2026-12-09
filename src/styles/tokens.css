@@ -748,3 +748,192 @@ button {
     font-size: 0.78rem;
   }
 }
+
+/* ===== TELÃO PROJETOR (5–8m, 1920x1080 & 1366x768, Daltonismo-Safe) ===== */
+.telao-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.telao-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.telao-grid.telao-focus-one {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (max-width: 1180px) {
+  .telao-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .telao-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.telao-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: 18px;
+  padding: 16px;
+  border: 2px solid var(--border-subtle);
+  background: var(--bg-panel);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.telao-pattern-0 {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(0, 229, 255, 0.05) 0px,
+    rgba(0, 229, 255, 0.05) 8px,
+    transparent 8px,
+    transparent 20px
+  );
+  border-color: rgba(0, 229, 255, 0.55);
+}
+
+.telao-pattern-1 {
+  background-image: radial-gradient(rgba(163, 255, 79, 0.08) 2px, transparent 2px);
+  background-size: 16px 16px;
+  border-color: rgba(163, 255, 79, 0.55);
+}
+
+.telao-pattern-2 {
+  background-image: repeating-linear-gradient(
+    90deg,
+    rgba(255, 212, 59, 0.05) 0px,
+    rgba(255, 212, 59, 0.05) 6px,
+    transparent 6px,
+    transparent 18px
+  );
+  border-color: rgba(255, 212, 59, 0.55);
+}
+
+.telao-pattern-3 {
+  background-image: repeating-linear-gradient(
+    0deg,
+    rgba(255, 118, 214, 0.05) 0px,
+    rgba(255, 118, 214, 0.05) 5px,
+    transparent 5px,
+    transparent 16px
+  );
+  border-color: rgba(255, 118, 214, 0.55);
+}
+
+.telao-big-pct {
+  font-size: clamp(2rem, 3.2vw, 3.1rem);
+  font-weight: 900;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.telao-rank-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.telao-rank-item {
+  border-radius: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(10, 18, 40, 0.85);
+  transition: transform 280ms ease, border-color 220ms ease;
+}
+
+.telao-bottom-grid {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 14px;
+}
+
+@media (max-width: 1024px) {
+  .telao-bottom-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.telao-meter-track {
+  width: 100%;
+  height: 18px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+}
+
+.telao-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 260ms ease;
+}
+
+/* ===== PAINEL DE COMANDO PRIVADO DO PROFESSOR ===== */
+.command-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+@media (max-width: 980px) {
+  .command-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.command-room-card {
+  border-radius: 16px;
+  padding: 14px;
+  border: 2px solid var(--border-subtle);
+  background: rgba(11, 18, 38, 0.92);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.command-room-card.drop-target {
+  border-color: var(--neon-cyan);
+  background: rgba(0, 229, 255, 0.08);
+}
+
+.command-player-row {
+  border-radius: 12px;
+  padding: 9px 10px;
+  border: 1px solid rgba(110, 145, 220, 0.25);
+  background: rgba(20, 31, 61, 0.72);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.command-actions-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.reduce-motion .telao-rank-item,
+.reduce-motion .telao-meter-fill,
+.reduce-motion .command-room-card {
+  transition: none !important;
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .telao-rank-item,
+  .telao-meter-fill,
+  .command-room-card {
+    transition: none !important;
+    animation: none !important;
+  }
+}

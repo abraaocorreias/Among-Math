@@ -156,7 +156,8 @@ async function main() {
   await db.exec(readSql('supabase/seed_fake_local.sql'));
   await db.exec(readSql('supabase/migrations/0003_auth_and_snapshot_rpc.sql'));
   await db.exec(readSql('supabase/migrations/0004_game_rpcs.sql'));
-  console.log('[PASSOU] Migrations 0001–0004 + seed falso aplicadas sem erros SQL.');
+  await db.exec(readSql('supabase/migrations/0005_teacher_panel_and_telao.sql'));
+  console.log('[PASSOU] Migrations 0001–0005 + seed falso aplicadas sem erros SQL.');
 
   // 3. Professor autorizado cria sala; aluno anônimo E usuário não-anônimo fora da allowlist são bloqueados
   await expectError(
@@ -572,6 +573,142 @@ async function main() {
   assert.equal(reportRes.ok, true);
   assert.ok(reportRes.summary.totalAttempts >= 2);
   console.log('[PASSOU] Reunião, isolamento de chat fantasma, votação, tick_room_phase, vitória e get_teacher_room_report.');
+
+  // 13. Painel de Comando do Professor (0005), Telão Público sem spoilers e Audit Log
+  // Bloqueio estrito contra intruso autenticado não-professor
+  await expectError(
+    runAs(db, 'authenticated', INTRUDER_NON_ANON_ID, () =>
+      db.query(`select public.teacher_get_command_snapshot()`),
+    ),
+    'Intruso não-anônimo não pode abrir Painel de Comando',
+  );
+  await expectError(
+    runAs(db, 'authenticated', INTRUDER_NON_ANON_ID, () =>
+      db.query(`select public.get_telao_public_snapshot(null)`),
+    ),
+    'Intruso não-anônimo não pode chamar get_telao_public_snapshot',
+  );
+  await expectError(
+    runAs(db, 'authenticated', STUDENT_IDS[0], () =>
+      db.query(`select * from public.teacher_audit_logs limit 1`),
+    ),
+    'SELECT em teacher_audit_logs bloqueado para aluno',
+  );
+
+  // Cria uma 2ª sala no lobby e valida controles + movimentação + distribuição + broadcast + Telão
+  const room2Res = await runAs(db, 'authenticated', TEACHER_ID, async () => {
+    const r = await db.query(`select public.create_room('Equipe Beta') as res`);
+    return r.rows[0].res;
+  });
+  const room2Id = room2Res.roomId;
+
+  // Reseta sala 1 para lobby e distribui + testa controles em jogo
+  await runAs(db, 'authenticated', TEACHER_ID, () =>
+    db.query(`select public.reset_room_to_lobby($1)`, [roomId]),
+  );
+  const autoRes = await runAs(db, 'authenticated', TEACHER_ID, async () => {
+    const r = await db.query(`select public.teacher_auto_distribute() as res`);
+    return r.rows[0].res;
+  });
+  assert.equal(autoRes.ok, true);
+  assert.equal(autoRes.playersDistributed, 8);
+
+  // Prepara 8 jogadores em sala 1 novamente movendo de sala 2 de volta e iniciando sala 1
+  const cmdSnap1 = await runAs(db, 'authenticated', TEACHER_ID, async () => {
+    const r = await db.query(`select public.teacher_get_command_snapshot() as res`);
+    return r.rows[0].res;
+  });
+  const r2Players = cmdSnap1.rooms.find((r) => r.roomId === room2Id)?.players ?? [];
+  for (const p of r2Players) {
+    const mv = await runAs(db, 'authenticated', TEACHER_ID, async () => {
+      const r = await db.query(
+        `select public.teacher_move_student($1, $2, false) as res`,
+        [p.id, roomId],
+      );
+      return r.rows[0].res;
+    });
+    assert.equal(mv.ok, true);
+  }
+
+  // Inicia sala 1 com 8 jogadores e testa move em partida (bloqueio sem confirmação e bloqueio por impostor único)
+  await runAs(db, 'authenticated', TEACHER_ID, () =>
+    db.query(`select public.update_room_config($1, '{"impostorCount":1}'::jsonb)`, [roomId]),
+  );
+  await runAs(db, 'authenticated', TEACHER_ID, () =>
+    db.query(`select public.start_match($1)`, [roomId]),
+  );
+  const cmdRunning = await runAs(db, 'authenticated', TEACHER_ID, async () => {
+    const r = await db.query(`select public.teacher_get_command_snapshot() as res`);
+    return r.rows[0].res;
+  });
+  const r1Live = cmdRunning.rooms.find((r) => r.roomId === roomId);
+  const onlyImp = r1Live.players.find((p) => p.role === 'impostor');
+  const oneCrew = r1Live.players.find((p) => p.role === 'crewmate');
+  assert.ok(onlyImp && oneCrew);
+
+  const moveNoConfirm = await runAs(db, 'authenticated', TEACHER_ID, async () => {
+    const r = await db.query(`select public.teacher_move_student($1, $2, false) as res`, [oneCrew.id, room2Id]);
+    return r.rows[0].res;
+  });
+  assert.equal(moveNoConfirm.ok, false, 'Movimento em partida sem confirmação deve falhar');
+
+  const moveLastImp = await runAs(db, 'authenticated', TEACHER_ID, async () => {
+    const r = await db.query(`select public.teacher_move_student($1, $2, true) as res`, [onlyImp.id, room2Id]);
+    return r.rows[0].res;
+  });
+  assert.equal(moveLastImp.ok, false, 'Mover único impostor vivo deve ser bloqueado');
+
+  const moveCrewOk = await runAs(db, 'authenticated', TEACHER_ID, async () => {
+    const r = await db.query(`select public.teacher_move_student($1, $2, true) as res`, [oneCrew.id, room2Id]);
+    return r.rows[0].res;
+  });
+  assert.equal(moveCrewOk.ok, true, 'Mover tripulante com confirmação deve passar');
+
+  // Gestão de aluno + controle de sala + broadcast
+  const renameRes = await runAs(db, 'authenticated', TEACHER_ID, async () => {
+    const r = await db.query(
+      `select public.teacher_manage_student($1, 'rename', '{"name":"Ana Substituta"}'::jsonb) as res`,
+      [oneCrew.id],
+    );
+    return r.rows[0].res;
+  });
+  assert.equal(renameRes.ok, true);
+
+  const lockRes = await runAs(db, 'authenticated', TEACHER_ID, async () => {
+    const r = await db.query(`select public.teacher_room_control($1, 'lock_join') as res`, [roomId]);
+    return r.rows[0].res;
+  });
+  assert.equal(lockRes.ok, true);
+
+  const bcRes = await runAs(db, 'authenticated', TEACHER_ID, async () => {
+    const r = await db.query(
+      `select public.teacher_broadcast_message(null, 'Atenção: 5 minutos finais!', true) as res`,
+    );
+    return r.rows[0].res;
+  });
+  assert.equal(bcRes.ok, true);
+
+  // Telão Público: zero spoilers (zero role, zero nomes em topics)
+  const telao = await runAs(db, 'authenticated', TEACHER_ID, async () => {
+    const r = await db.query(`select public.get_telao_public_snapshot(null) as res`);
+    return r.rows[0].res;
+  });
+  assert.equal(telao.ok, true);
+  assert.equal(telao.rooms.length, 2);
+  const serializedTelao = JSON.stringify(telao);
+  assert.equal(serializedTelao.includes('"role"'), false, 'Telão nunca pode conter campo role');
+  assert.equal(serializedTelao.includes('killer'), false, 'Telão nunca pode atribuir kill');
+  assert.equal(serializedTelao.includes('Ana Substituta'), false, 'Telão nunca pode expor nome em erro individual');
+  assert.equal(telao.broadcast?.text, 'Atenção: 5 minutos finais!');
+
+  // Verifica gravação de teacher_audit_logs
+  const cmdAfter = await runAs(db, 'authenticated', TEACHER_ID, async () => {
+    const r = await db.query(`select public.teacher_get_command_snapshot() as res`);
+    return r.rows[0].res;
+  });
+  assert.ok(cmdAfter.auditLogs.length >= 4, 'teacher_audit_logs deve registrar ações do professor');
+
+  console.log('[PASSOU] Painel de Comando (0005), Telão sem spoilers e auditoria docente.');
   console.log('\n=== TODAS AS MIGRATIONS E RPCS PASSARAM NO POSTGRES REAL (PGLITE) ===');
 }
 

@@ -175,6 +175,7 @@ export interface PlayerPublic {
   connectionStatus?: ConnectionStatus;
   hasReportedBody: boolean;
   hasVotedCurrentMeeting?: boolean;
+  isAbsent?: boolean;
   emergencyCallsUsed: number;
   completedTaskIds: string[];
   fakeTaskIds: string[];
@@ -262,6 +263,11 @@ export interface MatchRoomState {
   code: string;
   label: string;
   phase: MatchPhase;
+  isPaused?: boolean;
+  joinLocked?: boolean;
+  codeHidden?: boolean;
+  broadcastMessage?: string | null;
+  broadcastShowOnTelao?: boolean;
   config: RoomConfig;
   players: PlayerPublic[];
   secrets: Record<string, PlayerSecret>;
