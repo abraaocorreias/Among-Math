@@ -3,12 +3,14 @@ import { getSupabaseClient } from './supabaseClient';
 import {
   SectorPositionPacket,
   buildQuantizedPositionPacket,
+  isRealtimePressureError,
   sanitizePositionPayload,
 } from '../game/positionSync';
 import { ConnectionStatus, RoomSectorId } from '../types/game';
 
 export const MOVE_DEBOUNCE_MS = 600;
-export const TELAO_THROTTLE_MS = 2000;
+export const TELAO_THROTTLE_MS = 3000;
+export const TELAO_THROTTLE_ECONOMY_MS = 5000;
 
 /**
  * Sincronizador de relógio com o Postgres para evitar drift/clock skew nos Chromebooks.
@@ -48,6 +50,7 @@ export interface RoomRealtimeHandlers {
   onVotePingBroadcast: (payload: RoomBroadcastVotePing) => void;
   onChatBroadcast: () => void;
   onCriticalChange: () => void;
+  onPressureFallback?: (reason: string) => void;
 }
 
 /**
@@ -117,14 +120,30 @@ export function subscribePrivateRoomChannel(
       () => handlers.onCriticalChange(),
     );
 
-  channel.subscribe(async (status) => {
+  let pressureHits = 0;
+  let pressureWindowStart = 0;
+
+  channel.subscribe(async (status, err) => {
     if (status === 'SUBSCRIBED') {
+      pressureHits = 0;
       handlers.onStatusChange('online');
       if (playerId) {
         await channel.track({ playerId, onlineAt: new Date().toISOString() });
       }
     } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
       handlers.onStatusChange('reconnecting');
+      const now = Date.now();
+      if (now - pressureWindowStart > 30_000) {
+        pressureWindowStart = now;
+        pressureHits = 0;
+      }
+      pressureHits += 1;
+      const explicitQuotaErr = Boolean(err) && isRealtimePressureError(status, err);
+      if (explicitQuotaErr || pressureHits >= 2) {
+        handlers.onPressureFallback?.(
+          'Oscilação ou limite de mensagens no Realtime detectado; alternando para Modo Grafo econômico.',
+        );
+      }
     } else if (status === 'CLOSED') {
       handlers.onStatusChange('offline');
     }
@@ -178,14 +197,16 @@ export function subscribeTeacherTelaoChannel(
   hubId: string,
   onSummaryDirty: () => void,
   onStatusChange?: (status: ConnectionStatus) => void,
+  economyMode = false,
 ): () => void {
   const client = getSupabaseClient();
+  const throttleMs = economyMode ? TELAO_THROTTLE_ECONOMY_MS : TELAO_THROTTLE_MS;
   let lastTriggerAt = 0;
   let pendingTimer: number | null = null;
 
   const scheduleUpdate = (immediate = false) => {
     const now = Date.now();
-    if (immediate || now - lastTriggerAt >= TELAO_THROTTLE_MS) {
+    if (immediate || now - lastTriggerAt >= throttleMs) {
       if (pendingTimer !== null) {
         window.clearTimeout(pendingTimer);
         pendingTimer = null;
@@ -195,7 +216,7 @@ export function subscribeTeacherTelaoChannel(
       return;
     }
     if (pendingTimer === null) {
-      const waitMs = TELAO_THROTTLE_MS - (now - lastTriggerAt);
+      const waitMs = throttleMs - (now - lastTriggerAt);
       pendingTimer = window.setTimeout(() => {
         pendingTimer = null;
         lastTriggerAt = Date.now();
@@ -266,6 +287,7 @@ export function subscribeSectorPositionChannel(
   sectorId: RoomSectorId,
   myPlayerId: string,
   onPosition: (packet: SectorPositionPacket) => void,
+  onPressureFallback?: (reason: string) => void,
 ): {
   sendPosition: (x: number, y: number, facing: -1 | 1, moving: boolean) => void;
   unsubscribe: () => void;
@@ -287,19 +309,36 @@ export function subscribeSectorPositionChannel(
         onPosition(clean);
       }
     })
-    .subscribe((status) => {
+    .subscribe((status, err) => {
       subscribed = status === 'SUBSCRIBED';
+      if (isRealtimePressureError(status, err)) {
+        subscribed = false;
+        void client.removeChannel(channel);
+        onPressureFallback?.(
+          'Canal de posição do setor desconectou ou atingiu limite; Modo Grafo ativado automaticamente.',
+        );
+      }
     });
 
   return {
     sendPosition(x, y, facing, moving) {
       if (!subscribed) return;
       const pkt = buildQuantizedPositionPacket(myPlayerId, x, y, facing, moving);
-      void channel.send({
-        type: 'broadcast',
-        event: 'pos',
-        payload: pkt,
-      });
+      void channel
+        .send({
+          type: 'broadcast',
+          event: 'pos',
+          payload: pkt,
+        })
+        .catch((sendErr) => {
+          if (isRealtimePressureError('CHANNEL_ERROR', sendErr)) {
+            subscribed = false;
+            void client.removeChannel(channel);
+            onPressureFallback?.(
+              'Falha ao enviar posição em tempo real; Modo Grafo ativado automaticamente.',
+            );
+          }
+        });
     },
     unsubscribe() {
       subscribed = false;

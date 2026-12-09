@@ -41,6 +41,8 @@ interface SkeldWalkCanvasProps {
   doneTaskIds: Set<string>;
   canEliminateNow: boolean;
   reduceMotion: boolean;
+  economyMode?: boolean;
+  onAutoFallbackGraph?: (reason: string) => void;
   onMoveToSector: (sectorId: RoomSectorId) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string };
   onOpenTask: (taskId: string) => void;
   onOpenSabotageDisarm: () => void;
@@ -63,6 +65,8 @@ export function SkeldWalkCanvas({
   doneTaskIds,
   canEliminateNow,
   reduceMotion,
+  economyMode = false,
+  onAutoFallbackGraph,
   onMoveToSector,
   onOpenTask,
   onOpenSabotageDisarm,
@@ -143,6 +147,7 @@ export function SkeldWalkCanvas({
           receivedAt: Date.now(),
         });
       },
+      onAutoFallbackGraph,
     );
     sectorChannelRef.current = sub;
     return () => {
@@ -150,7 +155,7 @@ export function SkeldWalkCanvas({
       sectorChannelRef.current = null;
       remoteTracksRef.current.clear();
     };
-  }, [isRemoteMode, roomId, activePlayer.sectorId, activePlayer.id]);
+  }, [isRemoteMode, roomId, activePlayer.sectorId, activePlayer.id, onAutoFallbackGraph]);
 
   // Listeners de teclado (WASD + Setas + Espaço/E + R + Q)
   const triggerInteract = useMemo(() => {
@@ -367,7 +372,7 @@ export function SkeldWalkCanvas({
       const sectorOccupancy = players.filter(
         (p) => p.sectorId === activePlayer.sectorId && p.status === 'alive',
       ).length;
-      const intervalMs = computeBroadcastIntervalMs(sectorOccupancy);
+      const intervalMs = computeBroadcastIntervalMs(sectorOccupancy, economyMode);
       if (sectorChannelRef.current && Number.isFinite(intervalMs)) {
         if (isMoving && now - lastBroadcastAt >= intervalMs) {
           lastBroadcastAt = now;

@@ -7,6 +7,7 @@ import {
   RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
+import { FreeTierUsageCard } from '../components/FreeTierUsageCard';
 import {
   DiagnosticProbeResult,
   probeSupabaseDiagnostics,
@@ -15,9 +16,19 @@ import { isSupabaseConfigured } from '../services/supabaseClient';
 
 interface DiagnosticsViewProps {
   onBack: () => void;
+  economyMode?: boolean;
+  onToggleEconomyMode?: (next: boolean) => Promise<void> | void;
+  activeRoomsCount?: number;
+  activePlayersCount?: number;
 }
 
-export function DiagnosticsView({ onBack }: DiagnosticsViewProps) {
+export function DiagnosticsView({
+  onBack,
+  economyMode = false,
+  onToggleEconomyMode,
+  activeRoomsCount,
+  activePlayersCount,
+}: DiagnosticsViewProps) {
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<DiagnosticProbeResult | null>(null);
 
@@ -116,6 +127,13 @@ export function DiagnosticsView({ onBack }: DiagnosticsViewProps) {
           </div>
         )}
       </div>
+
+      <FreeTierUsageCard
+        economyMode={economyMode}
+        onToggleEconomyMode={onToggleEconomyMode ?? (() => {})}
+        activeRoomsCount={activeRoomsCount}
+        activePlayersCount={activePlayersCount}
+      />
     </div>
   );
 }

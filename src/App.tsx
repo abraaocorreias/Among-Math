@@ -115,6 +115,14 @@ export function App() {
   const [remoteCanManage, setRemoteCanManage] = useState(false);
   const [connStatus, setConnStatus] = useState<ConnectionStatus>('online');
   const [joinStatusHint, setJoinStatusHint] = useState<string | null>(null);
+  const [economyMode, setEconomyMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('skeld_economy_mode_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [realtimeFallbackReason, setRealtimeFallbackReason] = useState<string | null>(null);
   const clockRef = useRef(new ClockSync());
   const lastMoveAtRef = useRef(0);
   const latestSabotageGridRef = useRef<Record<string, unknown>>({});
@@ -246,8 +254,9 @@ export function App() {
         void refreshTeacherHub();
       },
       setConnStatus,
+      economyMode,
     );
-  }, [hubId, refreshTeacherHub]);
+  }, [hubId, refreshTeacherHub, economyMode]);
 
   const refreshRemoteRoom = useCallback(async (targetRoomId: string) => {
     if (!isSupabaseConfigured) return;
@@ -337,6 +346,7 @@ export function App() {
       },
       onChatBroadcast: () => void refreshRemoteRoom(remoteRoomId),
       onCriticalChange: () => void refreshRemoteRoom(remoteRoomId),
+      onPressureFallback: (reason) => setRealtimeFallbackReason(reason),
     });
 
     const tickTimer = window.setInterval(() => {
@@ -409,6 +419,49 @@ export function App() {
     if (isSupabaseConfigured || !localHub) return null;
     return buildLocalTelaoSnapshot(localHub);
   }, [localHub]);
+
+  const handleToggleEconomyMode = useCallback(
+    async (next: boolean) => {
+      setEconomyMode(next);
+      try {
+        localStorage.setItem('skeld_economy_mode_v1', next ? '1' : '0');
+      } catch {
+        // ignora
+      }
+      if (!next) return;
+      // Quando ligado, desativa o chat escrito (Modo Oral) nas salas que estão em lobby
+      if (isSupabaseConfigured) {
+        const lobbyRooms = (teacherCommandSnap?.rooms ?? []).filter((r) => r.phase === 'lobby');
+        await Promise.all(
+          lobbyRooms.map((r) =>
+            updateRemoteRoomConfig(r.roomId, { chatEnabledInMeetings: false }).catch(() => {}),
+          ),
+        );
+        await refreshTeacherHub();
+      } else if (import.meta.env.DEV && localEngine && localHub) {
+        let nextHub = localHub;
+        for (const id of localHub.roomOrder) {
+          const r = localHub.rooms[id];
+          if (r && r.phase === 'lobby') {
+            const res = localEngine.updateRoomConfig(r, { chatEnabledInMeetings: false });
+            if (res.ok && res.state) {
+              nextHub = { ...nextHub, rooms: { ...nextHub.rooms, [id]: res.state } };
+            }
+          }
+        }
+        setLocalHub(nextHub);
+      }
+    },
+    [teacherCommandSnap, refreshTeacherHub, localEngine, localHub],
+  );
+
+  const activeRoomsCountForQuota = isSupabaseConfigured
+    ? (teacherCommandSnap?.rooms.length ?? remoteHubRooms.length)
+    : (localHub?.roomOrder.length ?? 0);
+  const activePlayersCountForQuota = isSupabaseConfigured
+    ? (teacherCommandSnap?.rooms ?? []).reduce((acc, r) => acc + r.players.length, 0) ||
+      remoteHubRooms.reduce((acc, r) => acc + r.playerCount, 0)
+    : Object.values(localHub?.rooms ?? {}).reduce((acc, r) => acc + r.players.length, 0);
 
   return (
     <div
@@ -550,7 +603,13 @@ export function App() {
 
       <main className="main-container">
         {screen === 'diagnostico' && (!isSupabaseConfigured || teacherStatus.isTeacher) ? (
-          <DiagnosticsView onBack={() => setScreen('hub')} />
+          <DiagnosticsView
+            onBack={() => setScreen('hub')}
+            economyMode={economyMode}
+            onToggleEconomyMode={handleToggleEconomyMode}
+            activeRoomsCount={activeRoomsCountForQuota}
+            activePlayersCount={activePlayersCountForQuota}
+          />
         ) : (!isSupabaseConfigured && !import.meta.env.DEV) ||
           (!import.meta.env.DEV && supabaseUnreachable && !currentRoom) ? (
           <div className="card">
@@ -764,6 +823,8 @@ export function App() {
                   }
                 : undefined
             }
+            economyMode={economyMode}
+            onToggleEconomyMode={handleToggleEconomyMode}
           />
         ) : screen === 'telao' && !currentRoom ? (
           <TelaoView
@@ -985,6 +1046,9 @@ export function App() {
             canManageRoom={!isSupabaseConfigured || remoteCanManage}
             connStatus={connStatus}
             reduceMotion={reduceMotion}
+            economyMode={economyMode}
+            autoFallbackReason={realtimeFallbackReason}
+            onClearFallbackNotice={() => setRealtimeFallbackReason(null)}
             getServerNowMs={isSupabaseConfigured ? getServerNowMs : () => Date.now()}
             onReconnect={() => {
               if (isSupabaseConfigured && currentRoom) {

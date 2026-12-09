@@ -46,20 +46,38 @@ Por isso adotamos uma **arquitetura híbrida autoritativa por setor** (`src/game
 | **Total / Sala / Partida (Chat OFF / Oral)** | `4.543` | `78.847` | `9.351` |
 
 > **Impacto do Telão (`telao:<hubId>`) e do Painel de Comando do Professor:**
-> - **Telão Público:** canal único `telao:<hubId>` com *throttle* de `2.000 ms` + flush em eventos críticos + snapshot inicial = **`~240` msgs/aula** (`120`/partida).
+> - **Telão Público:** canal único `telao:<hubId>` com *throttle* de **`3.000 ms`** (`5.000 ms` no **Modo Economia**) + flush em eventos críticos + snapshot inicial = **`~180` msgs/aula** (`90`/partida).
 > - **Painel de Comando do Professor:** leitura e ações operacionais rodam via **RPCs HTTP** (`0` msgs Realtime); avisos em *broadcast* e reflexos na tabela `rooms` somam **`~480` msgs/aula** (`240`/partida).
-> - **Acréscimo combinado (Telão + Painel):** **`+720` msgs/aula (`+360` msgs/partida)**.
+> - **Acréscimo combinado (Telão + Painel):** **`+660` msgs/aula (`+330` msgs/partida)**.
 
 ### 3.3 Projeção Mensal (4 Salas × 12 Alunos + Telão + Painel = 49 Conexões, 2 Rodadas por Aula de 50 min)
 
+Com o novo perfil conservador de taxa adaptativa anti-pico (`800 ms`/`1,25 Hz` para 2–3 no setor, `1.500 ms`/`0,67 Hz` para 4–5 e pausa em aglomeração `>= 6`), reduzimos também o consumo mensal frente à versão inicial de 3 Hz (`~24 aulas/mês` antes → **`~41 aulas/mês`** agora no padrão, e **`~65+ aulas/mês`** no **Modo Economia**):
+
 | Modo de Operação | Msgs / Partida (4 salas + Telão/Painel) | Msgs / Aula de 50 min (2 rodadas) | Aulas de 50 min / Mês dentro de 2.000.000 msgs | Margem em 20 aulas/mês |
 | :--- | :---: | :---: | :---: | :---: |
-| **Modo Andar (Chat ON, 4 salas × 12 alunos)** | `41.220` | `82.440` | **~24 aulas/mês** (`~48` rodadas) | `17,6%` de folga (`1.648.800/2M`) |
-| **Modo Andar (Chat OFF / Oral, 4 salas × 12 alunos)** | `37.764` | `75.528` | **~26 aulas/mês** (`~52` rodadas) | `24,5%` de folga (`1.510.560/2M`) |
-| **Modo Andar (4 salas × 8 alunos — faixa média ideal)** | `~22.860` | `~45.720` | **~43 aulas/mês** (`~86` rodadas) | `54,3%` de folga (`914.400/2M`) |
-| **Modo Grafo Fallback (Chat ON, 4 salas × 12 alunos)** | `21.988` | `43.976` | **~45 aulas/mês** (`~90` rodadas) | `56,0%` de folga (`879.520/2M`) |
+| **Modo Andar Padrão (Chat ON, 4×12, pausa `>= 6`)** | `~24.300` | `~48.600` | **~41 aulas/mês** (`~82` rodadas) *(vs. ~24 aulas/mês antes do ajuste)* | `51,4%` de folga (`972.000/2M`) |
+| **Modo Economia (0,67 Hz, pausa `>= 4`, Telão 5s, Chat OFF)** | `~14.900` | `~29.800` | **~67 aulas/mês** (`~134` rodadas) | `70,2%` de folga (`596.000/2M`) |
+| **Modo Andar Padrão (4 salas × 8 alunos — faixa ideal)** | `~14.800` | `~29.600` | **~67 aulas/mês** | `70,4%` de folga |
+| **Modo Grafo Fallback (Chat ON, 4 salas × 12 alunos)** | `~15.600` | `~31.200` | **~64 aulas/mês** | `68,8%` de folga |
 
-> **Conclusão operacional:** O canal isolado por setor + taxa adaptativa + silêncio quando sozinho reduz em **87%** o tráfego do Modo Andar frente a um broadcast 3 Hz na sala inteira (`41.220` já somando Telão e Painel vs `318.844` msgs/partida). Até **24 aulas completas/mês** com todas as 4 salas lotadas em 12 alunos cabem com folga no Free Tier; se a escola aplicar em mais turmas por mês (>24 aulas), basta orientar o uso do **Modo Grafo** (`~45` aulas/mês) ou fechar o chat escrito (`Chat OFF`).
+### 3.4 Estimativa de PICO de Mensagens por Segundo (vs. Limite Oficial de `100 msg/s`)
+
+Segundo a documentação oficial do **Supabase Realtime** (*Realtime Limits* e *Billing/Quotas*):
+- O limite do plano **Free** é de **`100 messages per second`**, medido em **média móvel de 1 minuto**.
+- **Como o Supabase conta:** conta **entregas (fan-out)**, não apenas envios! Enviar `1` mensagem de Broadcast ou mudança de banco recebida por `N` clientes ouvintes conta como **`N` mensagens** (ex.: 1 broadcast para 11 colegas = `11` mensagens).
+- Se exceder `100 msg/s`, o servidor fecha conexões com erro `tenant_events` / `too_many_messages`.
+
+Comparação de **PICO instantâneo** para **`4 salas × 12 alunos + Telão + Painel (49 conexões)`**:
+
+| Cenário | Posição 2D (entregas/s) | Eventos de Sala + Chat + Presence (entregas/s) | Telão `telao:<hubId>` | PICO Total Estimado | % do Limite (`100 msg/s`) |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Antes — Sem pausa de aglomeração (12 juntos na Cafeteria a 3 Hz / 1 Hz)** | `~576 msg/s` *(12 × 1 Hz × 11 ouvintes × 4 salas = estouro imediato!)* | `~10 msg/s` | `0,5 msg/s` | **`~586 msg/s`** | **586% (reprovado / desconexão certa)** |
+| **Depois — Modo Andar Padrão (1,25 Hz em 2–3, 0,67 Hz em 4–5, pausa `>= 6`)** | **`~38 msg/s`** | `~10 msg/s` | `0,35 msg/s` (`3s`) | **`~48,4 msg/s`** | **`48%` (folga segura abaixo de 60%)** |
+| **Modo Economia ATIVO (0,67 Hz em 2–3, pausa `>= 4`, Chat OFF)** | **`~16 msg/s`** | `~4 msg/s` | `0,2 msg/s` (`5s`) | **`~20,2 msg/s`** | **`20%` (máxima estabilidade)** |
+| **Fallback Automático — Modo Grafo (`CHANNEL_ERROR`/`too_many_messages`)** | **`0 msg/s`** | `~10 msg/s` | `0,35 msg/s` | **`~10,4 msg/s`** | **`10%` (virtualmente à prova de pico)** |
+
+> **Conclusão:** A pausa automática quando `>= 6` jogadores ocupam o mesmo setor elimina o pico quadrático de spawn na Cafeteria (`576 msg/s` → `~38 msg/s` no uso distribuído pelas 9 salas), mantendo o **pico total em ~48% do teto gratuito de `100 msg/s`** (e apenas ~`20%` no Modo Economia ou ~`10%` no fallback automático em **Modo Grafo**). Detalhes financeiros e operacionais completos em `docs/CUSTO-ZERO.md`.
 
 ---
 

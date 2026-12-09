@@ -27,6 +27,7 @@ import {
   X,
 } from 'lucide-react';
 import { AstronautAvatar } from '../components/AstronautAvatar';
+import { FreeTierUsageCard } from '../components/FreeTierUsageCard';
 import { SUIT_COLORS } from '../data/suitColors';
 import { MODULE_METADATA, TASKS_CATALOG } from '../data/tasksCatalog';
 import { getAllowedImpostorCounts, MIN_PLAYERS_HARD } from '../engine/rules';
@@ -90,6 +91,8 @@ export interface TeacherCommandPanelProps {
     showOnTelao: boolean,
   ) => Promise<{ ok: boolean; error?: string }>;
   onSimulateFourRoomsDemo?: () => void;
+  economyMode?: boolean;
+  onToggleEconomyMode?: (next: boolean) => Promise<void> | void;
 }
 
 const PHASE_LABEL: Record<MatchRoomState['phase'], string> = {
@@ -207,6 +210,8 @@ export function TeacherCommandPanel({
   onAutoDistribute,
   onBroadcastMessage,
   onSimulateFourRoomsDemo,
+  economyMode = false,
+  onToggleEconomyMode,
 }: TeacherCommandPanelProps) {
   // Modo Apresentação Seguro: sempre ligado por padrão para impedir vazamento acidental ao abrir o painel
   const [safePresentationMode, setSafePresentationMode] = useState<boolean>(true);
@@ -1054,6 +1059,19 @@ export function TeacherCommandPanel({
           );
         })}
       </div>
+
+      {/* Uso do Plano Gratuito + Modo Economia */}
+      {onToggleEconomyMode && (
+        <div style={{ marginTop: 14 }}>
+          <FreeTierUsageCard
+            economyMode={economyMode}
+            onToggleEconomyMode={onToggleEconomyMode}
+            activeRoomsCount={rooms.length}
+            activePlayersCount={totalStudents}
+            compact
+          />
+        </div>
+      )}
 
       {/* Trilha de auditoria do professor */}
       <div className="card" style={{ marginTop: 14 }}>

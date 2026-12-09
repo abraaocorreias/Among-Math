@@ -3,7 +3,9 @@ import {
   MAX_EXTRAPOLATION_MS,
   buildQuantizedPositionPacket,
   computeBroadcastIntervalMs,
+  estimatePeakRealtimeMsgPerSec,
   interpolateRemotePosition,
+  isRealtimePressureError,
   sanitizePositionPayload,
 } from '../game/positionSync';
 import {
@@ -51,11 +53,14 @@ describe('Modo Andar 2D: Colisão, Setores, Sincronização e Áudio', () => {
     expect(movedToMotores).toBe('motores');
   });
 
-  it('aplica taxa adaptativa por ocupação do setor e teto de extrapolação na interpolação', () => {
+  it('aplica taxa adaptativa anti-pico por ocupação/economia e teto de extrapolação na interpolação', () => {
     expect(computeBroadcastIntervalMs(1)).toBe(Number.POSITIVE_INFINITY);
-    expect(computeBroadcastIntervalMs(2)).toBe(333);
-    expect(computeBroadcastIntervalMs(5)).toBe(667);
-    expect(computeBroadcastIntervalMs(9)).toBe(1000);
+    expect(computeBroadcastIntervalMs(2)).toBe(800);
+    expect(computeBroadcastIntervalMs(5)).toBe(1500);
+    expect(computeBroadcastIntervalMs(6)).toBe(Number.POSITIVE_INFINITY);
+    // Modo Economia
+    expect(computeBroadcastIntervalMs(2, true)).toBe(1500);
+    expect(computeBroadcastIntervalMs(4, true)).toBe(Number.POSITIVE_INFINITY);
 
     const p1 = buildQuantizedPositionPacket('p1', 100, 100, 1, true, 1000);
     const p2 = buildQuantizedPositionPacket('p1', 200, 100, 1, true, 1200);
@@ -100,5 +105,36 @@ describe('Modo Andar 2D: Colisão, Setores, Sincronização e Áudio', () => {
     expect(soundEngine.getSettings().muted).toBe(true);
     soundEngine.setMuted(false);
     expect(soundEngine.getSettings().muted).toBe(false);
+  });
+
+  it('mantém pico Realtime <= 60% do limite de 100 msg/s e detecta erros de pressão para fallback', () => {
+    const padrao = estimatePeakRealtimeMsgPerSec({
+      rooms: 4,
+      playersPerRoom: 12,
+      economyMode: false,
+      graphMode: false,
+    });
+    const economia = estimatePeakRealtimeMsgPerSec({
+      rooms: 4,
+      playersPerRoom: 12,
+      economyMode: true,
+      graphMode: false,
+    });
+    const grafo = estimatePeakRealtimeMsgPerSec({
+      rooms: 4,
+      playersPerRoom: 12,
+      economyMode: false,
+      graphMode: true,
+    });
+
+    expect(padrao.totalPeakMsgSec).toBeLessThanOrEqual(60);
+    expect(padrao.pctOf100Limit).toBeLessThanOrEqual(60);
+    expect(economia.totalPeakMsgSec).toBeLessThanOrEqual(25);
+    expect(grafo.totalPeakMsgSec).toBeLessThanOrEqual(15);
+
+    expect(isRealtimePressureError('CHANNEL_ERROR')).toBe(true);
+    expect(isRealtimePressureError('TIMED_OUT')).toBe(true);
+    expect(isRealtimePressureError('CLOSED', new Error('tenant_events: too_many_messages'))).toBe(true);
+    expect(isRealtimePressureError('SUBSCRIBED')).toBe(false);
   });
 });

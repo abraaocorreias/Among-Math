@@ -46,6 +46,9 @@ interface MatchViewProps {
   canManageRoom: boolean;
   connStatus?: ConnectionStatus;
   reduceMotion?: boolean;
+  economyMode?: boolean;
+  autoFallbackReason?: string | null;
+  onClearFallbackNotice?: () => void;
   getServerNowMs: () => number;
   onReconnect?: () => void;
   onSelectActivePlayer: (playerId: string) => void;
@@ -113,6 +116,9 @@ export function MatchView({
   canManageRoom,
   connStatus = 'online',
   reduceMotion = false,
+  economyMode = false,
+  autoFallbackReason = null,
+  onClearFallbackNotice,
   getServerNowMs,
   onReconnect,
   onSelectActivePlayer,
@@ -150,6 +156,24 @@ export function MatchView({
     return 'walk';
   });
   const [eliminationCue, setEliminationCue] = useState<string | null>(null);
+  const [localFallbackNotice, setLocalFallbackNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (autoFallbackReason) {
+      setMapMode('graph');
+      setLocalFallbackNotice(autoFallbackReason);
+    }
+  }, [autoFallbackReason]);
+
+  const handleAutoFallbackGraph = (reason: string) => {
+    setMapMode('graph');
+    try {
+      localStorage.setItem('skeld_control_mode_v1', 'graph');
+    } catch {
+      // ignora
+    }
+    setLocalFallbackNotice(reason);
+  };
 
   useEffect(() => {
     const interval = window.setInterval(() => setNowTick(getServerNowMs()), 1000);
@@ -360,6 +384,24 @@ export function MatchView({
         </div>
       )}
 
+      {localFallbackNotice && (
+        <div className="alert-banner info" role="status" style={{ justifyContent: 'space-between' }}>
+          <span>
+            <strong>Modo Grafo ativado automaticamente:</strong> {localFallbackNotice}
+          </span>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => {
+              setLocalFallbackNotice(null);
+              onClearFallbackNotice?.();
+            }}
+          >
+            Entendi
+          </button>
+        </div>
+      )}
+
       {room.isPaused && (
         <div className="alert-banner warning" role="status">
           <span>
@@ -458,6 +500,8 @@ export function MatchView({
             doneTaskIds={doneSet}
             canEliminateNow={immunityRemaining === 0 && killCooldownRemaining === 0}
             reduceMotion={reduceMotion}
+            economyMode={economyMode}
+            onAutoFallbackGraph={handleAutoFallbackGraph}
             onMoveToSector={(sec) => runWithFeedback(() => onMoveToSector(activePlayer.id, sec))}
             onOpenTask={(tid) => {
               const t = TASKS_CATALOG[tid];

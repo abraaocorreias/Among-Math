@@ -397,8 +397,13 @@ export function runAudit() {
       pts: diary?.body.includes(`## ${TODAY}`) && fs.existsSync(csvPath) ? 10 : 0,
     },
     {
-      name: 'Orçamento de mensagens recalculado (Modo Andar <= 2M/mês)',
-      pts: budgetText.includes('Modo Andar') && budgetText.includes('24 aulas/mês') ? 10 : 0,
+      name: 'Orçamento de mensagens + Custo Zero recalculados (<= 2M/mês e <= 60 msg/s)',
+      pts:
+        budgetText.includes('Modo Andar') &&
+        budgetText.includes('100 msg/s') &&
+        fs.existsSync(path.join(ROOT_DIR, 'docs/CUSTO-ZERO.md'))
+          ? 10
+          : 0,
     },
     {
       name: 'Banco autoritativo sem posições contínuas (x, y) no Postgres',

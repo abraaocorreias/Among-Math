@@ -59,16 +59,99 @@ export function sanitizePositionPayload(raw: unknown): SectorPositionPacket | nu
 
 /**
  * Taxa adaptativa por ocupação do setor para proteger o teto gratuito de 2M msgs/mês e 100 msg/s:
- * - Sozinho no setor (<=1): não transmite posição (Infinity)
- * - 2–3 jogadores no setor: ~3 Hz (333 ms)
- * - 4–6 jogadores no setor: ~1.5 Hz (667 ms)
- * - 7+ jogadores no setor: 1 Hz (1000 ms)
+ * - Modo Padrão:
+ *   - <= 1: Infinity (silêncio sozinho)
+ *   - 2–3: 800 ms (1,25 Hz)
+ *   - 4–5: 1500 ms (0,67 Hz)
+ *   - >= 6: Infinity (pausa automática anti-pico em setores lotados como a Cafeteria inicial)
+ * - Modo Economia:
+ *   - <= 1: Infinity
+ *   - 2–3: 1500 ms (0,67 Hz)
+ *   - >= 4: Infinity
  */
-export function computeBroadcastIntervalMs(sectorOccupancy: number): number {
+export function computeBroadcastIntervalMs(
+  sectorOccupancy: number,
+  economyMode = false,
+): number {
   if (sectorOccupancy <= 1) return Number.POSITIVE_INFINITY;
-  if (sectorOccupancy <= 3) return 333;
-  if (sectorOccupancy <= 6) return 667;
-  return 1000;
+  if (economyMode) {
+    return sectorOccupancy <= 3 ? 1500 : Number.POSITIVE_INFINITY;
+  }
+  if (sectorOccupancy <= 3) return 800;
+  if (sectorOccupancy <= 5) return 1500;
+  return Number.POSITIVE_INFINITY;
+}
+
+export function isRealtimePressureError(status: string, err?: unknown): boolean {
+  const errStr = err instanceof Error ? err.message : String(err ?? '');
+  if (
+    /too_many_messages|too_many_connections|too_many_joins|tenant_events|rate.?limit|429|RealtimeDisabledForTenant/i.test(
+      errStr,
+    )
+  ) {
+    return true;
+  }
+  return status === 'CHANNEL_ERROR' || status === 'TIMED_OUT';
+}
+
+export interface PeakRealtimeEstimate {
+  positionPeakMsgSec: number;
+  roomEventsPeakMsgSec: number;
+  telaoPeakMsgSec: number;
+  totalPeakMsgSec: number;
+  pctOf100Limit: number;
+}
+
+/**
+ * Estima o PICO de mensagens/segundo (entregas/fan-out, regra oficial Supabase Realtime: 100 msg/s).
+ * Considera a pausa automática em aglomerações (>= 6 no padrão, >= 4 no economia) e 50% em movimento ativo.
+ */
+export function estimatePeakRealtimeMsgPerSec(opts: {
+  rooms: number;
+  playersPerRoom: number;
+  economyMode: boolean;
+  graphMode: boolean;
+}): PeakRealtimeEstimate {
+  const rooms = Math.max(0, opts.rooms);
+  const players = Math.max(0, opts.playersPerRoom);
+  if (rooms === 0 || players === 0) {
+    return {
+      positionPeakMsgSec: 0,
+      roomEventsPeakMsgSec: 0,
+      telaoPeakMsgSec: 0,
+      totalPeakMsgSec: 0,
+      pctOf100Limit: 0,
+    };
+  }
+
+  let positionPeakMsgSec = 0;
+  if (!opts.graphMode && players >= 2) {
+    // Em 1 sala de 12 jogadores espalhados por 9 setores, ~50% movem ao mesmo tempo em 1–2 subgrupos de 2–3
+    const activeFactor = Math.min(1, players / 12);
+    if (opts.economyMode) {
+      // 0,67 Hz, pausa >= 4 -> ~4 entregas/s por sala ativa
+      positionPeakMsgSec = Math.round(rooms * 4 * activeFactor);
+    } else {
+      // 1,25 Hz em 2–3 jogadores, 0,67 Hz em 4–5, pausa >= 6 -> ~9,5 entregas/s por sala ativa
+      positionPeakMsgSec = Math.round(rooms * 9.5 * activeFactor);
+    }
+  }
+
+  const roomEventsPeakMsgSec = Number(
+    (rooms * (opts.economyMode ? 1.0 : 2.5) * Math.min(1, players / 12)).toFixed(1),
+  );
+  const telaoPeakMsgSec = opts.economyMode ? 0.2 : 0.35;
+  const totalPeakMsgSec = Number(
+    (positionPeakMsgSec + roomEventsPeakMsgSec + telaoPeakMsgSec).toFixed(1),
+  );
+
+  return {
+    positionPeakMsgSec,
+    roomEventsPeakMsgSec,
+    telaoPeakMsgSec,
+    totalPeakMsgSec,
+    pctOf100Limit: Math.round((totalPeakMsgSec / 100) * 100),
+  };
 }
 
 export interface RemoteMotionTrack {
