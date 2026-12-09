@@ -8,6 +8,32 @@ export const isSupabaseConfigured =
 
 let cachedClient: SupabaseClient | null = null;
 
+function withTimeout<T>(
+  promise: PromiseLike<T>,
+  ms: number,
+  stepLabel: string,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(
+        new Error(
+          `Tempo esgotado em "${stepLabel}" (${Math.round(ms / 1000)}s). Verifique o sinal de internet e tente novamente.`,
+        ),
+      );
+    }, ms);
+    Promise.resolve(promise).then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
 export function getSupabaseClient(): SupabaseClient {
   if (!isSupabaseConfigured) {
     throw new Error(
@@ -20,6 +46,9 @@ export function getSupabaseClient(): SupabaseClient {
         persistSession: true,
         autoRefreshToken: true,
         detectSessionInUrl: false,
+        // Evita deadlock do navigator.locks em Safari/Chrome mobile e recargas rápidas
+        lock: async <R,>(_name: string, _acquireTimeout: number, fn: () => Promise<R>): Promise<R> =>
+          fn(),
       },
       realtime: {
         params: {
@@ -53,13 +82,21 @@ export async function ensureAnonymousSession(
   onRateLimitRetry?: (attempt: number, waitMs: number) => void,
 ): Promise<User> {
   const client = getSupabaseClient();
-  const { data: existing } = await client.auth.getSession();
+  const { data: existing } = await withTimeout(
+    client.auth.getSession(),
+    10_000,
+    'Verificar sessão anônima',
+  );
   if (existing.session?.user) {
     return existing.session.user;
   }
 
   for (let attempt = 0; attempt <= ANONYMOUS_RETRY_DELAYS_MS.length; attempt++) {
-    const { data, error } = await client.auth.signInAnonymously();
+    const { data, error } = await withTimeout(
+      client.auth.signInAnonymously(),
+      15_000,
+      'Sessão anônima',
+    );
     if (!error && data.user) {
       return data.user;
     }
@@ -89,7 +126,10 @@ export interface TeacherAuthStatus {
   verifiedTotpFactorId: string | null;
 }
 
-export async function getTeacherAuthStatus(): Promise<TeacherAuthStatus> {
+export async function getTeacherAuthStatus(
+  knownUser?: User | null,
+  throwOnDenied = false,
+): Promise<TeacherAuthStatus> {
   if (!isSupabaseConfigured) {
     return {
       user: null,
@@ -101,8 +141,15 @@ export async function getTeacherAuthStatus(): Promise<TeacherAuthStatus> {
   }
 
   const client = getSupabaseClient();
-  const { data: sessionData } = await client.auth.getSession();
-  const user = sessionData.session?.user ?? null;
+  let user: User | null = knownUser ?? null;
+  if (!user) {
+    const { data: sessionData } = await withTimeout(
+      client.auth.getSession(),
+      10_000,
+      'Verificar sessão',
+    );
+    user = sessionData.session?.user ?? null;
+  }
   if (!user || user.is_anonymous) {
     return {
       user,
@@ -114,10 +161,19 @@ export async function getTeacherAuthStatus(): Promise<TeacherAuthStatus> {
   }
 
   // Confirma no servidor que o usuário está na teacher_allowlist privada
-  const { data: allowedTeacher, error: teacherCheckErr } = await client.rpc(
-    'is_authenticated_teacher',
+  const { data: allowedTeacher, error: teacherCheckErr } = await withTimeout(
+    client.rpc('is_authenticated_teacher'),
+    12_000,
+    'Verificar permissão docente',
   );
   if (teacherCheckErr || allowedTeacher !== true) {
+    if (throwOnDenied) {
+      throw new Error(
+        teacherCheckErr
+          ? `Erro ao verificar permissão: ${teacherCheckErr.message}`
+          : 'Esta conta não está autorizada na teacher_allowlist.',
+      );
+    }
     return {
       user,
       isTeacher: false,
@@ -127,20 +183,35 @@ export async function getTeacherAuthStatus(): Promise<TeacherAuthStatus> {
     };
   }
 
-  const { data: aalData } = await client.auth.mfa.getAuthenticatorAssuranceLevel();
-  const { data: factorsData } = await client.auth.mfa.listFactors();
-  const totpFactor = factorsData?.totp?.find((f) => f.status === 'verified') ?? null;
-  const needsMfaChallenge =
-    Boolean(totpFactor) &&
-    aalData?.currentLevel === 'aal1' &&
-    aalData?.nextLevel === 'aal2';
+  let aal: 'aal1' | 'aal2' = 'aal1';
+  let needsMfaChallenge = false;
+  let verifiedTotpFactorId: string | null = null;
+  try {
+    const [{ data: aalData }, { data: factorsData }] = await withTimeout(
+      Promise.all([
+        client.auth.mfa.getAuthenticatorAssuranceLevel(),
+        client.auth.mfa.listFactors(),
+      ]),
+      8_000,
+      'Verificar MFA',
+    );
+    const totpFactor = factorsData?.totp?.find((f) => f.status === 'verified') ?? null;
+    aal = (aalData?.currentLevel as 'aal1' | 'aal2' | undefined) ?? 'aal1';
+    needsMfaChallenge =
+      Boolean(totpFactor) &&
+      aalData?.currentLevel === 'aal1' &&
+      aalData?.nextLevel === 'aal2';
+    verifiedTotpFactorId = totpFactor?.id ?? null;
+  } catch {
+    // Fallback seguro caso o endpoint MFA oscile na rede escolar
+  }
 
   return {
     user,
     isTeacher: true,
-    aal: (aalData?.currentLevel as 'aal1' | 'aal2' | undefined) ?? 'aal1',
+    aal,
     needsMfaChallenge,
-    verifiedTotpFactorId: totpFactor?.id ?? null,
+    verifiedTotpFactorId,
   };
 }
 
@@ -149,14 +220,18 @@ export async function signInTeacherWithEmail(
   password: string,
 ): Promise<TeacherAuthStatus> {
   const client = getSupabaseClient();
-  const { error } = await client.auth.signInWithPassword({
-    email: email.trim(),
-    password,
-  });
+  const { data, error } = await withTimeout(
+    client.auth.signInWithPassword({
+      email: email.trim(),
+      password,
+    }),
+    15_000,
+    'Login do professor',
+  );
   if (error) {
     throw new Error(error.message);
   }
-  return getTeacherAuthStatus();
+  return getTeacherAuthStatus(data.user, true);
 }
 
 export async function enrollTeacherTotp(): Promise<{

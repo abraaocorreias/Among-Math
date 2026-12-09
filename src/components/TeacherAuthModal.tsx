@@ -39,8 +39,9 @@ export function TeacherAuthModal({
     try {
       const next = await signInTeacherWithEmail(email, password);
       onStatusChange(next);
-      if (!next.needsMfaChallenge) {
+      if (next.isTeacher && !next.needsMfaChallenge) {
         setInfoMsg('Login docente autenticado.');
+        onClose();
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Falha no login.');
