@@ -24,6 +24,7 @@ Abra **SQL Editor → New Query** e execute nesta ordem:
    - Confira nos resultados finais: **`18` tabelas com `rls_habilitado = true`**, **`total_arestas_skeld = 28`**, **`healthcheck id = 1`**.
 2. Abra uma nova aba no SQL Editor, cole inteiro o arquivo privado local **`supabase/seed_private/bundle_private.sql`** *(ignorado pelo Git)* e clique em **Run**.
    - Confira: **`total_tasks_com_gabarito = 11`** e **`total_sabotagens_com_gabarito = 2`**.
+   - **Se o SQL Editor devolver erro:** copie a **mensagem de erro inteira** e o **trecho do SQL que falhou** — é o que o agente precisa para corrigir tudo de uma vez.
 
 ## 5. Confirmar que o acesso Realtime público está DESLIGADO
 1. No painel do Supabase, vá em **Realtime → Settings** (ou **Project Settings → Realtime**).
@@ -62,10 +63,12 @@ No GitHub, abra **Settings → Secrets and variables → Actions → New reposit
 2. O workflow `.github/workflows/deploy-pages.yml` (`base: './'`) compila e publica automaticamente ao receber `push` na `main`.
 3. O workflow `.github/workflows/supabase-keepalive.yml` roda a cada 3 dias (`healthcheck`). *(Se o GitHub pausar após 60 dias sem commits: abra **Actions → Enable workflow**. Se o Supabase pausar em 7 dias: clique em **Restore project** no painel Supabase).*
 
-## 11. Conferência final antes da aula
-1. Abra a URL do GitHub Pages publicada, clique em **Área do Professor**, faça login e configure seu **MFA TOTP** no app autenticador.
-2. Abra `#/diagnostico` no menu do professor e clique em **Rodar Diagnóstico Completo** (tudo verde).
-3. No **Telão**, libere o código da sala para os alunos em **ondas de ~15 estudantes** se a rede da escola tiver apenas 1 IP externo.
+## 11. Teste rápido com 2 ou 3 aparelhos antes da turma
+Antes de liberar para os alunos (se possível já na **mesma rede Wi-Fi da escola**, para validar também eventual bloqueio/isolamento de rede escolar):
+1. Pegue **2 ou 3 aparelhos** (ex.: seu celular + 1–2 Chromebooks) na URL publicada do GitHub Pages.
+2. Como professor: entre em **Área do Professor** (cadastre seu **MFA TOTP** no primeiro login), confira **`#/diagnostico`** (tudo verde) e **crie 1 sala**.
+3. Nos outros aparelhos: **entre pelo código**, **inicie a partida** (4+ jogadores no teste ou complete no Telão/modo de teste), **mova o personagem** pelos corredores, **resolva 1 task** e **chame 1 reunião** para confirmar o Realtime em tempo real.
+4. Na aula real, libere os códigos no **Telão** em **ondas de ~15 estudantes** se a escola tiver apenas 1 IP externo.
 
 ---
 
