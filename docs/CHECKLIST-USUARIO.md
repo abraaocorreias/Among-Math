@@ -13,17 +13,20 @@ Siga esta ordem exata (12 passos curtos). Se algo falhar em qualquer passo, **co
 2. Vá em **Authentication → Rate Limits → Anonymous sign-ins** e troque de `30` (padrão) para **`120`** ou **`150`** por hora.
    - *(Confirmado na doc: padrão é 30/hora/IP e gera erro `429`. Estimativa escolar: 48 alunos no mesmo Wi-Fi precisam de 120–150/h ou entrada em ondas de ~15 alunos).*
 
-## 3. Criar conta do professor e habilitar MFA (TOTP)
+## 3. Criar conta do professor, desligar novos cadastros e preencher a allowlist
 1. Vá em **Authentication → Users → Add user → Create new user**.
 2. Informe seu e-mail e senha de professor, marque **Auto Confirm User** e crie. *(Nunca crie alunos aqui).*
 3. Em **Authentication → Multi-Factor Authentication**, confirme que **TOTP (Authenticator App)** está ativo.
+4. Em **Authentication → Sign In / Providers → User Signups**, deixe **`Allow new users to sign up` = DESLIGADO (OFF)** *(isso impede qualquer aluno ou terceiro de criar conta por e-mail/senha; mantenha apenas **Anonymous Sign-Ins = ON**)*.
+5. No seu computador local, edite o arquivo privado **`supabase/seed_private/0003_private_teacher_allowlist.sql`** (ou ajuste diretamente no **`supabase/seed_private/bundle_private.sql`**) trocando `'SEU_EMAIL_DE_PROFESSOR@ESCOLA.COM'` pelo **seu e-mail real de professor** cadastrado no passo 3.2.
+   - *(Sem o seu e-mail na tabela privada `teacher_allowlist`, nenhuma conta — mesmo não anônima — consegue criar salas, abrir o Telão ou consultar relatórios).*
 
 ## 4. Colar os 2 bundles SQL no SQL Editor
 Abra **SQL Editor → New Query** e execute nesta ordem:
 1. Cole inteiro o arquivo público `supabase/bundle_for_sql_editor.sql` e clique em **Run**.
-   - Confira nos resultados finais: **`18` tabelas com `rls_habilitado = true`**, **`total_arestas_skeld = 28`**, **`healthcheck id = 1`**.
-2. Abra uma nova aba no SQL Editor, cole inteiro o arquivo privado local **`supabase/seed_private/bundle_private.sql`** *(ignorado pelo Git)* e clique em **Run**.
-   - Confira: **`total_tasks_com_gabarito = 11`** e **`total_sabotagens_com_gabarito = 2`**.
+   - Confira nos resultados finais: **`19` tabelas com `rls_habilitado = true`**, **`total_arestas_skeld = 28`**, **`healthcheck id = 1`**.
+2. Abra uma nova aba no SQL Editor, cole inteiro o arquivo privado local **`supabase/seed_private/bundle_private.sql`** *(ignorado pelo Git, já com seu e-mail de professor preenchido)* e clique em **Run**.
+   - Confira: **`total_tasks_com_gabarito = 11`**, **`total_sabotagens_com_gabarito = 2`** e **`total_professores_allowlist >= 1`**.
    - **Se o SQL Editor devolver erro:** copie a **mensagem de erro inteira** e o **trecho do SQL que falhou** — é o que o agente precisa para corrigir tudo de uma vez.
 
 ## 5. Confirmar que o acesso Realtime público está DESLIGADO

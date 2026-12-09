@@ -1,6 +1,6 @@
 -- Etapa 3 · Passo 3.2: Helpers de Autenticação Docente e RPCs de Snapshot / Descoberta Segura
 
--- Verifica se o usuário autenticado é docente real (não-anônimo)
+-- Verifica se o usuário autenticado é SOMENTE o professor autorizado na teacher_allowlist privada
 create or replace function public.is_authenticated_teacher()
 returns boolean
 language sql
@@ -10,7 +10,17 @@ set search_path = public, pg_temp
 as $$
   select
     auth.uid() is not null
-    and coalesce((auth.jwt() ->> 'is_anonymous')::boolean, false) = false;
+    and coalesce((auth.jwt() ->> 'is_anonymous')::boolean, false) = false
+    and exists (
+      select 1
+      from public.teacher_allowlist ta
+      where ta.user_id = auth.uid()
+         or ta.email = lower(trim(coalesce(
+           nullif(auth.jwt() ->> 'email', ''),
+           (select u.email from auth.users u where u.id = auth.uid()),
+           ''
+         )))
+    );
 $$;
 
 -- Descoberta segura por código exato (aluno anônimo não consegue listar salas de outras equipes)

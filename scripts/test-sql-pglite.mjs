@@ -22,6 +22,7 @@ function readSql(relPath) {
 }
 
 const TEACHER_ID = '11111111-1111-4111-8111-111111111111';
+const INTRUDER_NON_ANON_ID = '33333333-3333-4333-8333-333333333333';
 const OUTSIDER_ID = '99999999-9999-4999-8999-999999999999';
 const STUDENT_IDS = Array.from({ length: 8 }, (_, i) => {
   const n = String(i + 1).padStart(2, '0');
@@ -96,6 +97,10 @@ async function main() {
     as $$
       select jsonb_build_object(
         'sub', current_setting('request.jwt.claim.sub', true),
+        'email', (
+          select u.email from auth.users u
+          where u.id = nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
+        ),
         'is_anonymous', exists(
           select 1 from auth.users u
           where u.id = nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
@@ -130,10 +135,13 @@ async function main() {
     create publication supabase_realtime;
   `);
 
-  // Insere professor, 8 alunos anônimos e 1 outsider
+  // Insere professor autorizado, usuário não-anônimo FORA da allowlist, 8 alunos anônimos e 1 outsider
   await db.query(
-    `insert into auth.users (id, email, is_anonymous) values ($1, 'prof@escola.local', false), ($2, null, true)`,
-    [TEACHER_ID, OUTSIDER_ID],
+    `insert into auth.users (id, email, is_anonymous) values
+      ($1, 'prof@escola.local', false),
+      ($2, 'intruso@escola.local', false),
+      ($3, null, true)`,
+    [TEACHER_ID, INTRUDER_NON_ANON_ID, OUTSIDER_ID],
   );
   for (let i = 0; i < STUDENT_IDS.length; i++) {
     await db.query(
@@ -150,12 +158,33 @@ async function main() {
   await db.exec(readSql('supabase/migrations/0004_game_rpcs.sql'));
   console.log('[PASSOU] Migrations 0001–0004 + seed falso aplicadas sem erros SQL.');
 
-  // 3. Professor cria sala (e aluno anônimo é bloqueado)
+  // 3. Professor autorizado cria sala; aluno anônimo E usuário não-anônimo fora da allowlist são bloqueados
   await expectError(
     runAs(db, 'authenticated', STUDENT_IDS[0], () =>
       db.query(`select public.create_room('Hack Sala')`),
     ),
-    'Aluno não pode criar sala',
+    'Aluno anônimo não pode criar sala',
+  );
+  const nonAnonCheck = await runAs(db, 'authenticated', INTRUDER_NON_ANON_ID, async () => {
+    const r = await db.query(`select public.is_authenticated_teacher() as res`);
+    return r.rows[0].res;
+  });
+  assert.equal(
+    nonAnonCheck,
+    false,
+    'Conta não-anônima fora da allowlist NÃO pode ser reconhecida como professor',
+  );
+  await expectError(
+    runAs(db, 'authenticated', INTRUDER_NON_ANON_ID, () =>
+      db.query(`select public.create_room('Sala Não-Anônimo Intruso')`),
+    ),
+    'Conta não-anônima fora da allowlist não pode criar sala',
+  );
+  await expectError(
+    runAs(db, 'authenticated', INTRUDER_NON_ANON_ID, () =>
+      db.query(`select public.get_teacher_hub_summary()`),
+    ),
+    'Conta não-anônima fora da allowlist não pode consultar resumo docente',
   );
 
   const createRes = await runAs(db, 'authenticated', TEACHER_ID, async () => {
@@ -199,14 +228,29 @@ async function main() {
     'player_task_progress',
     'credited_player_tasks',
     'task_attempt_logs',
+    'teacher_allowlist',
   ]) {
     await expectError(
       runAs(db, 'authenticated', STUDENT_IDS[0], () =>
         db.query(`select * from public.${forbiddenTable} limit 1`),
       ),
-      `SELECT bloqueado em ${forbiddenTable}`,
+      `SELECT bloqueado para aluno em ${forbiddenTable}`,
     );
   }
+  await expectError(
+    runAs(db, 'authenticated', INTRUDER_NON_ANON_ID, () =>
+      db.query(`select * from public.teacher_allowlist limit 1`),
+    ),
+    'SELECT em teacher_allowlist bloqueado para conta não-anônima fora da allowlist',
+  );
+  await expectError(
+    runAs(db, 'authenticated', INTRUDER_NON_ANON_ID, () =>
+      db.query(
+        `insert into public.teacher_allowlist (email) values ('intruso@escola.local')`,
+      ),
+    ),
+    'INSERT direto em teacher_allowlist bloqueado',
+  );
   await expectError(
     runAs(db, 'authenticated', STUDENT_IDS[0], () =>
       db.query(`update public.rooms set phase = 'ended' where id = $1`, [roomId]),
@@ -249,6 +293,19 @@ async function main() {
       await db.query(`insert into realtime.messages (topic) values ($1)`, [`telao:${hubId}`]);
     }),
     'Aluno bloqueado no canal telao:<hubId>',
+  );
+  await expectError(
+    runAs(db, 'authenticated', INTRUDER_NON_ANON_ID, async () => {
+      await db.query(`select set_config('realtime.topic', $1, true)`, [`telao:${hubId}`]);
+      await db.query(`insert into realtime.messages (topic) values ($1)`, [`telao:${hubId}`]);
+    }),
+    'Conta não-anônima fora da allowlist bloqueada no canal telao:<hubId>',
+  );
+  await expectError(
+    runAs(db, 'authenticated', INTRUDER_NON_ANON_ID, () =>
+      db.query(`select public.get_teacher_room_report($1)`, [roomId]),
+    ),
+    'Conta não-anônima fora da allowlist não pode ler relatório pedagógico',
   );
   await runAs(db, 'authenticated', TEACHER_ID, async () => {
     await db.query(`select set_config('realtime.topic', $1, true)`, [`telao:${hubId}`]);

@@ -113,6 +113,20 @@ export async function getTeacherAuthStatus(): Promise<TeacherAuthStatus> {
     };
   }
 
+  // Confirma no servidor que o usuário está na teacher_allowlist privada
+  const { data: allowedTeacher, error: teacherCheckErr } = await client.rpc(
+    'is_authenticated_teacher',
+  );
+  if (teacherCheckErr || allowedTeacher !== true) {
+    return {
+      user,
+      isTeacher: false,
+      aal: null,
+      needsMfaChallenge: false,
+      verifiedTotpFactorId: null,
+    };
+  }
+
   const { data: aalData } = await client.auth.mfa.getAuthenticatorAssuranceLevel();
   const { data: factorsData } = await client.auth.mfa.listFactors();
   const totpFactor = factorsData?.totp?.find((f) => f.status === 'verified') ?? null;

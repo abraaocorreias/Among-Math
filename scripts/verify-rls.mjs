@@ -92,6 +92,7 @@ async function main() {
     'task_attempt_logs',
     'sabotage_audit',
     'idempotency_keys',
+    'teacher_allowlist',
   ]) {
     await expectBlockedSelect(tbl);
   }
@@ -104,6 +105,12 @@ async function main() {
       teacher_id: authData.user.id,
       code: 'SKD-FAKE',
       label: 'Sala Forjada',
+    }),
+  );
+  await expectBlockedMutation('teacher_allowlist', 'INSERT', () =>
+    supabase.from('teacher_allowlist').insert({
+      email: 'intruso@escola.local',
+      user_id: authData.user.id,
     }),
   );
   await expectBlockedMutation('rooms', 'UPDATE', () =>

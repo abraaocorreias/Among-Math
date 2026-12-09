@@ -76,20 +76,30 @@ select id, updated_at from public.healthcheck where id = 1;
   );
 
   const privateSeedPath = path.join(ROOT_DIR, 'supabase/seed_private/0002_private_answer_keys.sql');
+  const allowlistSeedPath = path.join(ROOT_DIR, 'supabase/seed_private/0003_private_teacher_allowlist.sql');
   let privateGenerated = false;
   if (fs.existsSync(privateSeedPath)) {
     const privRaw = fs.readFileSync(privateSeedPath, 'utf8').trim();
+    const allowlistRaw = fs.existsSync(allowlistSeedPath)
+      ? fs.readFileSync(allowlistSeedPath, 'utf8').trim()
+      : `-- Substitua pelo SEU e-mail real de professor:\ninsert into public.teacher_allowlist (email)\nvalues (lower(trim('SEU_EMAIL_DE_PROFESSOR@ESCOLA.COM')))\non conflict (email) do nothing;`;
     const privateBundle = `-- ============================================================================
--- BUNDLE PRIVADO (GITIGNORED): GABARITOS REAIS DA SEQUÊNCIA DIDÁTICA
+-- BUNDLE PRIVADO (GITIGNORED): GABARITOS REAIS + ALLOWLIST DO PROFESSOR
 -- NUNCA versionar este arquivo no GitHub público.
 -- Cole no SQL Editor do Supabase APÓS executar supabase/bundle_for_sql_editor.sql.
+-- IMPORTANTE: antes de clicar em Run, troque 'SEU_EMAIL_DE_PROFESSOR@ESCOLA.COM'
+-- pelo seu e-mail real de professor cadastrado em Authentication -> Users.
 -- ============================================================================
 
 ${privRaw}
 
--- Verificação dos gabaritos inseridos:
+-- Allowlist privada do professor:
+${allowlistRaw}
+
+-- Verificação dos gabaritos e professor autorizados:
 select count(*)::int as total_tasks_com_gabarito from public.task_answer_keys;
 select count(*)::int as total_sabotagens_com_gabarito from public.sabotage_answer_keys;
+select count(*)::int as total_professores_allowlist from public.teacher_allowlist;
 `;
     fs.writeFileSync(
       path.join(ROOT_DIR, 'supabase/seed_private/bundle_private.sql'),

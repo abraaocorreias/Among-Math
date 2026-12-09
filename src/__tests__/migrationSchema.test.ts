@@ -16,7 +16,7 @@ function extractPublicTables(sql: string): string[] {
 describe('Auditoria do Schema SQL, RLS e Gabaritos Fora do Repositório Público', () => {
   it('habilita RLS e revoga INSERT/UPDATE/DELETE direto em todas as tabelas public.*', () => {
     const tables = extractPublicTables(schemaSql);
-    expect(tables.length).toBeGreaterThanOrEqual(18);
+    expect(tables.length).toBeGreaterThanOrEqual(19);
 
     for (const table of tables) {
       expect(schemaSql).toContain(
@@ -38,6 +38,7 @@ describe('Auditoria do Schema SQL, RLS e Gabaritos Fora do Repositório Público
       'task_attempt_logs',
       'sabotage_audit',
       'idempotency_keys',
+      'teacher_allowlist',
     ];
 
     for (const table of serverOnlyTables) {

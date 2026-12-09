@@ -279,6 +279,13 @@ create table if not exists public.idempotency_keys (
   created_at timestamptz not null default now()
 );
 
+-- 2.19 Allowlist privada do professor (SOMENTE SERVIDOR / SQL Editor; nenhum SELECT para anon/authenticated)
+create table if not exists public.teacher_allowlist (
+  email text primary key check (email = lower(trim(email)) and position('@' in email) > 1),
+  user_id uuid unique references auth.users(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+
 -- Índices úteis para consultas em RLS e snapshots
 create index if not exists idx_rooms_hub on public.rooms(hub_id);
 create index if not exists idx_match_players_room_user on public.match_players(room_id, user_id);
@@ -308,7 +315,8 @@ revoke insert, update, delete on
   public.meetings,
   public.meeting_votes,
   public.meeting_messages,
-  public.idempotency_keys
+  public.idempotency_keys,
+  public.teacher_allowlist
 from anon, authenticated;
 
 -- Permissões explícitas de leitura apenas nas tabelas públicas/protegidas por RLS
@@ -334,8 +342,35 @@ revoke select on
   public.credited_player_tasks,
   public.task_attempt_logs,
   public.sabotage_audit,
-  public.idempotency_keys
+  public.idempotency_keys,
+  public.teacher_allowlist
 from anon, authenticated;
+
+-- Identifica SOMENTE o professor autorizado na teacher_allowlist privada (não basta conta não-anônima)
+create or replace function public.is_authenticated_teacher()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select
+    auth.uid() is not null
+    and coalesce((auth.jwt() ->> 'is_anonymous')::boolean, false) = false
+    and exists (
+      select 1
+      from public.teacher_allowlist ta
+      where ta.user_id = auth.uid()
+         or ta.email = lower(trim(coalesce(
+           nullif(auth.jwt() ->> 'email', ''),
+           (select u.email from auth.users u where u.id = auth.uid()),
+           ''
+         )))
+    );
+$$;
+
+revoke all on function public.is_authenticated_teacher() from public;
+grant execute on function public.is_authenticated_teacher() to authenticated;
 
 -- View segura para relatórios pedagógicos sem expor as_impostor_disguise antes de 'ended'
 create or replace view public.task_attempt_logs_safe as
@@ -357,7 +392,7 @@ select
 from public.task_attempt_logs l
 join public.rooms r on r.id = l.room_id
 where
-  r.teacher_id = auth.uid()
+  (r.teacher_id = auth.uid() and public.is_authenticated_teacher())
   or exists (
     select 1 from public.match_players mp
     where mp.id = l.player_id and mp.user_id = auth.uid()
@@ -366,7 +401,7 @@ where
 grant select on public.task_attempt_logs_safe to authenticated;
 
 -- =============================================================================
--- 4. ROW LEVEL SECURITY (RLS) NAS 18 TABELAS PUBLIC.*
+-- 4. ROW LEVEL SECURITY (RLS) NAS 19 TABELAS PUBLIC.*
 -- =============================================================================
 alter table public.healthcheck enable row level security;
 alter table public.sector_edges enable row level security;
@@ -386,6 +421,7 @@ alter table public.meetings enable row level security;
 alter table public.meeting_votes enable row level security;
 alter table public.meeting_messages enable row level security;
 alter table public.idempotency_keys enable row level security;
+alter table public.teacher_allowlist enable row level security;
 
 -- Funções helper SECURITY DEFINER (evitam recursão de RLS e validam pertença)
 create or replace function public.is_hub_teacher(p_hub_id uuid)
@@ -395,10 +431,12 @@ stable
 security definer
 set search_path = public, pg_temp
 as $$
-  select exists (
-    select 1 from public.hubs h
-    where h.id = p_hub_id and h.teacher_id = auth.uid()
-  );
+  select
+    public.is_authenticated_teacher()
+    and exists (
+      select 1 from public.hubs h
+      where h.id = p_hub_id and h.teacher_id = auth.uid()
+    );
 $$;
 
 create or replace function public.is_room_member(p_room_id uuid)
@@ -408,9 +446,12 @@ stable
 security definer
 set search_path = public, pg_temp
 as $$
-  select exists (
-    select 1 from public.rooms r
-    where r.id = p_room_id and r.teacher_id = auth.uid()
+  select (
+    public.is_authenticated_teacher()
+    and exists (
+      select 1 from public.rooms r
+      where r.id = p_room_id and r.teacher_id = auth.uid()
+    )
   )
   or exists (
     select 1 from public.match_players mp
@@ -451,11 +492,11 @@ create policy sector_edges_select_auth on public.sector_edges
   for select to authenticated
   using (true);
 
--- Hubs: somente o professor dono (e não anônimo)
+-- Hubs: somente o professor autorizado dono (na allowlist e não anônimo)
 drop policy if exists hubs_select_teacher on public.hubs;
 create policy hubs_select_teacher on public.hubs
   for select to authenticated
-  using (teacher_id = auth.uid());
+  using (teacher_id = auth.uid() and public.is_authenticated_teacher());
 
 -- Rooms: apenas membros da sala ou professor dono
 drop policy if exists rooms_select_member on public.rooms;
@@ -612,7 +653,7 @@ insert into public.task_answer_keys (task_id, sector_id, kind, answer_spec) valu
 -- >>> SEÇÃO 3/4: 0003_auth_and_snapshot_rpc.sql <<<
 -- Etapa 3 · Passo 3.2: Helpers de Autenticação Docente e RPCs de Snapshot / Descoberta Segura
 
--- Verifica se o usuário autenticado é docente real (não-anônimo)
+-- Verifica se o usuário autenticado é SOMENTE o professor autorizado na teacher_allowlist privada
 create or replace function public.is_authenticated_teacher()
 returns boolean
 language sql
@@ -622,7 +663,17 @@ set search_path = public, pg_temp
 as $$
   select
     auth.uid() is not null
-    and coalesce((auth.jwt() ->> 'is_anonymous')::boolean, false) = false;
+    and coalesce((auth.jwt() ->> 'is_anonymous')::boolean, false) = false
+    and exists (
+      select 1
+      from public.teacher_allowlist ta
+      where ta.user_id = auth.uid()
+         or ta.email = lower(trim(coalesce(
+           nullif(auth.jwt() ->> 'email', ''),
+           (select u.email from auth.users u where u.id = auth.uid()),
+           ''
+         )))
+    );
 $$;
 
 -- Descoberta segura por código exato (aluno anônimo não consegue listar salas de outras equipes)
