@@ -17,7 +17,7 @@ Siga esta ordem exata (12 passos curtos). Se algo falhar em qualquer passo, **co
 1. Vá em **Authentication → Users → Add user → Create new user**.
 2. Informe seu e-mail e senha de professor, marque **Auto Confirm User** e crie. *(Nunca crie alunos aqui).*
 3. Em **Authentication → Multi-Factor Authentication**, confirme que **TOTP (Authenticator App)** está ativo.
-4. Em **Authentication → Sign In / Providers → User Signups**, deixe **`Allow new users to sign up` = DESLIGADO (OFF)** *(isso impede qualquer aluno ou terceiro de criar conta por e-mail/senha; mantenha apenas **Anonymous Sign-Ins = ON**)*.
+4. Em **Authentication → Sign In / Providers → User Signups**, mantenha **`Allow new users to sign up` = ON**, **`Allow anonymous sign-ins` = ON** e **`Confirm email` = ON** *(confirmado em teste real: no Supabase, desligar "Allow new users to sign up" bloqueia também o login anônimo dos alunos; quem restringe o painel exclusivamente ao seu usuário é a tabela privada `teacher_allowlist` criada abaixo)*.
 5. No seu computador local, edite o arquivo privado **`supabase/seed_private/0003_private_teacher_allowlist.sql`** (ou ajuste diretamente no **`supabase/seed_private/bundle_private.sql`**) trocando `'SEU_EMAIL_DE_PROFESSOR@ESCOLA.COM'` pelo **seu e-mail real de professor** cadastrado no passo 3.2.
    - *(Sem o seu e-mail na tabela privada `teacher_allowlist`, nenhuma conta — mesmo não anônima — consegue criar salas, abrir o Telão ou consultar relatórios).*
 
