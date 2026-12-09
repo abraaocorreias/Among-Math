@@ -1,0 +1,12 @@
+.tools/
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+.DS_Store
+supabase/seed_private/
+supabase/seed_fake_local.sql
+docs-private/
+segundo-cerebro-out/
+ERROS.md

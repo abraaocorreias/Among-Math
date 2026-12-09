@@ -1,0 +1,76 @@
+# Checklist do Professor — Do Zero ao Deploy Hoje
+
+Siga esta ordem exata (12 passos curtos). Se algo falhar em qualquer passo, **copie todos os erros da tela/terminal de uma vez só e cole aqui para mim**.
+
+---
+
+## 1. Criar o projeto Supabase na região São Paulo
+1. Acesse [supabase.com](https://supabase.com/), clique em **New project** (plano **Free** — sem cartão).
+2. Em **Region**, selecione **`South America (São Paulo)`** (`sa-east-1`).
+
+## 2. Ativar login anônimo e aumentar limite por IP
+1. Vá em **Authentication → Providers → Anonymous Sign-Ins** → marque **Enable Anonymous Sign-Ins** e salve.
+2. Vá em **Authentication → Rate Limits → Anonymous sign-ins** e troque de `30` (padrão) para **`120`** ou **`150`** por hora.
+   - *(Confirmado na doc: padrão é 30/hora/IP e gera erro `429`. Estimativa escolar: 48 alunos no mesmo Wi-Fi precisam de 120–150/h ou entrada em ondas de ~15 alunos).*
+
+## 3. Criar conta do professor e habilitar MFA (TOTP)
+1. Vá em **Authentication → Users → Add user → Create new user**.
+2. Informe seu e-mail e senha de professor, marque **Auto Confirm User** e crie. *(Nunca crie alunos aqui).*
+3. Em **Authentication → Multi-Factor Authentication**, confirme que **TOTP (Authenticator App)** está ativo.
+
+## 4. Colar os 2 bundles SQL no SQL Editor
+Abra **SQL Editor → New Query** e execute nesta ordem:
+1. Cole inteiro o arquivo público `supabase/bundle_for_sql_editor.sql` e clique em **Run**.
+   - Confira nos resultados finais: **`18` tabelas com `rls_habilitado = true`**, **`total_arestas_skeld = 28`**, **`healthcheck id = 1`**.
+2. Abra uma nova aba no SQL Editor, cole inteiro o arquivo privado local **`supabase/seed_private/bundle_private.sql`** *(ignorado pelo Git)* e clique em **Run**.
+   - Confira: **`total_tasks_com_gabarito = 11`** e **`total_sabotagens_com_gabarito = 2`**.
+
+## 5. Confirmar que o acesso Realtime público está DESLIGADO
+1. No painel do Supabase, vá em **Realtime → Settings** (ou **Project Settings → Realtime**).
+2. Garanta que **Allow public access** esteja **DESLIGADO / OFF** (*Private-only channels enforced*). Isso obriga todo canal a passar pela política RLS em `realtime.messages`.
+
+## 6. Copiar URL + Chave `anon` e preencher o `.env` local
+Em **Project Settings → API**, copie apenas **Project URL** e **anon public key** (NUNCA use a chave administrativa secreta) e crie o arquivo `.env` na raiz do projeto:
+
+```dotenv
+VITE_SUPABASE_URL="https://SEU_PROJETO.supabase.co"
+VITE_SUPABASE_ANON_KEY="SUA_CHAVE_ANON_AQUI"
+```
+
+## 7. Validar segurança real (RLS e canais privados) no terminal
+```bash
+export PATH="/Users/acs/Documents/Among Us/.tools/node/bin:$PATH"
+set -a && source .env && set +a
+npm run verify:rls
+```
+Resultado obrigatório: **100% `[PASSOU]`** e saída com código `0`.
+
+## 8. Enviar o repositório limpo para o GitHub
+*(O histórico local já foi reconstruído sem segredos, sem gabaritos e sem docs privados).*
+```bash
+git remote add origin https://github.com/SEU_USUARIO/SEU_REPO.git
+git push -u origin main
+```
+
+## 9. Adicionar os 2 secrets no repositório do GitHub
+No GitHub, abra **Settings → Secrets and variables → Actions → New repository secret** e cadastre exatamente estes 2 nomes:
+- `VITE_SUPABASE_URL`
+- `VITE_SUPABASE_ANON_KEY`
+
+## 10. Ativar GitHub Pages
+1. No GitHub, abra **Settings → Pages → Build and deployment → Source** e escolha **GitHub Actions**.
+2. O workflow `.github/workflows/deploy-pages.yml` (`base: './'`) compila e publica automaticamente ao receber `push` na `main`.
+3. O workflow `.github/workflows/supabase-keepalive.yml` roda a cada 3 dias (`healthcheck`). *(Se o GitHub pausar após 60 dias sem commits: abra **Actions → Enable workflow**. Se o Supabase pausar em 7 dias: clique em **Restore project** no painel Supabase).*
+
+## 11. Conferência final antes da aula
+1. Abra a URL do GitHub Pages publicada, clique em **Área do Professor**, faça login e configure seu **MFA TOTP** no app autenticador.
+2. Abra `#/diagnostico` no menu do professor e clique em **Rodar Diagnóstico Completo** (tudo verde).
+3. No **Telão**, libere o código da sala para os alunos em **ondas de ~15 estudantes** se a rede da escola tiver apenas 1 IP externo.
+
+---
+
+## Se algo falhar (cole todos os erros juntos aqui)
+- **Erro `429` nos alunos:** aumente `Anonymous sign-ins` para `150/h` em *Authentication → Rate Limits* e libere os códigos 1 equipe por vez.
+- **Erro `CHANNEL_ERROR`:** confirme passo 4 e passo 5 (bundle 1 + Realtime público OFF).
+- **Erro ao validar task no botão `"Verificando..."`:** faltou colar `supabase/seed_private/bundle_private.sql` (passo 4.2).
+- **Apps Script do Segundo Cérebro:** cole `apps-script/IndexarSegundoCerebro.gs` na planilha do Google Sheets, preencha `DRIVE_FOLDER_ID` e rode `gerarIndiceSkeldNoDrive`.

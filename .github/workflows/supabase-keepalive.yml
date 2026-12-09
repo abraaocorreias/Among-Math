@@ -1,0 +1,26 @@
+name: Supabase Keep-Alive (evitar pausa de 7 dias)
+
+on:
+  schedule:
+    # A cada 3 dias às 09:00 UTC (06:00 Maceió)
+    - cron: '0 9 */3 * *'
+  workflow_dispatch:
+
+jobs:
+  ping-healthcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Consultar tabela public.healthcheck via PostgREST (apenas chave anon)
+        env:
+          SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY || secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "Secrets SUPABASE_URL / SUPABASE_ANON_KEY ainda não configurados."
+            exit 0
+          fi
+          curl -fsS -H "apikey: $SUPABASE_ANON_KEY" \
+               -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
+               "$SUPABASE_URL/rest/v1/healthcheck?select=id,updated_at&id=eq.1"
+          echo ""
+          echo "Keep-alive concluído com sucesso."

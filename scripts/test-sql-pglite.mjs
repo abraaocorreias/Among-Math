@@ -1,0 +1,524 @@
+/**
+ * Execução REAL local das migrações 0001–0004 e das 19+ RPCs no Postgres (PGlite).
+ * Usa seed FALSO gitignored (supabase/seed_fake_local.sql), nunca os gabaritos reais.
+ *
+ * Emulações declaradas:
+ *  - Roles `anon` / `authenticated`, schema `auth` (`auth.uid()`, `auth.users`),
+ *    schema `realtime` (`realtime.messages`, `realtime.topic()`, publicação `supabase_realtime`).
+ *  - Não emula: servidor WebSocket Elixir Realtime, Auth HTTP/MFA TOTP, PostgREST HTTP nem Rate Limit 429.
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { PGlite } from '@electric-sql/pglite';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT_DIR = path.resolve(__dirname, '..');
+
+function readSql(relPath) {
+  return fs.readFileSync(path.join(ROOT_DIR, relPath), 'utf8');
+}
+
+const TEACHER_ID = '11111111-1111-4111-8111-111111111111';
+const OUTSIDER_ID = '99999999-9999-4999-8999-999999999999';
+const STUDENT_IDS = Array.from({ length: 8 }, (_, i) => {
+  const n = String(i + 1).padStart(2, '0');
+  return `22222222-2222-4222-8222-2222222222${n}`;
+});
+
+const SUITS = [
+  'terracota',
+  'oceano',
+  'esmeralda',
+  'ouro',
+  'ameixa',
+  'ciano',
+  'coral',
+  'grafite',
+];
+
+async function runAs(db, role, userId, fn) {
+  await db.exec('BEGIN');
+  try {
+    await db.query(`select set_config('request.jwt.claim.sub', $1, true)`, [userId ?? '']);
+    await db.exec(`SET LOCAL ROLE ${role}`);
+    const out = await fn();
+    await db.exec('COMMIT');
+    return out;
+  } catch (err) {
+    await db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+async function expectError(promise, label) {
+  let failed = false;
+  try {
+    await promise;
+  } catch {
+    failed = true;
+  }
+  assert.equal(failed, true, `Esperava falha em: ${label}`);
+}
+
+async function main() {
+  const db = new PGlite();
+
+  // 1. Stubs mínimos de ambiente Supabase (auth, realtime, roles)
+  await db.exec(`
+    create role anon nologin;
+    create role authenticated nologin;
+    grant usage on schema public to anon, authenticated;
+
+    create schema if not exists auth;
+    grant usage on schema auth to anon, authenticated;
+
+    create table auth.users (
+      id uuid primary key,
+      email text,
+      is_anonymous boolean not null default false
+    );
+
+    create or replace function auth.uid()
+    returns uuid
+    language sql
+    stable
+    as $$
+      select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid;
+    $$;
+
+    create or replace function auth.jwt()
+    returns jsonb
+    language sql
+    stable
+    as $$
+      select jsonb_build_object(
+        'sub', current_setting('request.jwt.claim.sub', true),
+        'is_anonymous', exists(
+          select 1 from auth.users u
+          where u.id = nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
+            and u.is_anonymous = true
+        )
+      );
+    $$;
+
+    grant select on auth.users to authenticated;
+    grant execute on function auth.uid() to anon, authenticated;
+    grant execute on function auth.jwt() to anon, authenticated;
+
+    create schema if not exists realtime;
+    grant usage on schema realtime to authenticated;
+
+    create table realtime.messages (
+      id uuid primary key default gen_random_uuid(),
+      topic text not null
+    );
+    alter table realtime.messages enable row level security;
+    grant select, insert on realtime.messages to authenticated;
+
+    create or replace function realtime.topic()
+    returns text
+    language sql
+    stable
+    as $$
+      select coalesce(current_setting('realtime.topic', true), '');
+    $$;
+    grant execute on function realtime.topic() to authenticated;
+
+    create publication supabase_realtime;
+  `);
+
+  // Insere professor, 8 alunos anônimos e 1 outsider
+  await db.query(
+    `insert into auth.users (id, email, is_anonymous) values ($1, 'prof@escola.local', false), ($2, null, true)`,
+    [TEACHER_ID, OUTSIDER_ID],
+  );
+  for (let i = 0; i < STUDENT_IDS.length; i++) {
+    await db.query(
+      `insert into auth.users (id, email, is_anonymous) values ($1, null, true)`,
+      [STUDENT_IDS[i]],
+    );
+  }
+
+  // 2. Aplica migrations públicas + seed FALSO (sem respostas reais)
+  await db.exec(readSql('supabase/migrations/0001_schema_and_rls.sql'));
+  await db.exec(readSql('supabase/migrations/0002_seed_skeld_catalog.sql'));
+  await db.exec(readSql('supabase/seed_fake_local.sql'));
+  await db.exec(readSql('supabase/migrations/0003_auth_and_snapshot_rpc.sql'));
+  await db.exec(readSql('supabase/migrations/0004_game_rpcs.sql'));
+  console.log('[PASSOU] Migrations 0001–0004 + seed falso aplicadas sem erros SQL.');
+
+  // 3. Professor cria sala (e aluno anônimo é bloqueado)
+  await expectError(
+    runAs(db, 'authenticated', STUDENT_IDS[0], () =>
+      db.query(`select public.create_room('Hack Sala')`),
+    ),
+    'Aluno não pode criar sala',
+  );
+
+  const createRes = await runAs(db, 'authenticated', TEACHER_ID, async () => {
+    const r = await db.query(`select public.create_room('Equipe Teste SQL') as res`);
+    return r.rows[0].res;
+  });
+  assert.equal(createRes.ok, true, 'Professor deve conseguir criar sala');
+  const roomId = createRes.roomId;
+  const hubId = createRes.hubId;
+  const code = createRes.code;
+
+  // Configura aula1 + 2 impostores
+  await runAs(db, 'authenticated', TEACHER_ID, () =>
+    db.query(
+      `select public.update_room_config($1, '{"missionModule":"aula1","impostorCount":2}'::jsonb)`,
+      [roomId],
+    ),
+  );
+
+  // 4. 8 alunos entram na sala por código
+  const playerIds = [];
+  for (let i = 0; i < STUDENT_IDS.length; i++) {
+    const join = await runAs(db, 'authenticated', STUDENT_IDS[i], async () => {
+      const r = await db.query(
+        `select public.join_room_by_code($1, $2, $3) as res`,
+        [code, `Aluno ${i + 1}`, SUITS[i]],
+      );
+      return r.rows[0].res;
+    });
+    assert.equal(join.ok, true, `Aluno ${i + 1} deve entrar na sala`);
+    playerIds.push(join.playerId);
+  }
+  console.log('[PASSOU] create_room + update_room_config + join_room_by_code x8.');
+
+  // 5. Testes de bloqueio RLS para aluno autenticado (não lê segredos, gabaritos nem grava direto)
+  for (const forbiddenTable of [
+    'player_secrets',
+    'task_answer_keys',
+    'sabotage_answer_keys',
+    'sabotage_audit',
+    'player_task_progress',
+    'credited_player_tasks',
+    'task_attempt_logs',
+  ]) {
+    await expectError(
+      runAs(db, 'authenticated', STUDENT_IDS[0], () =>
+        db.query(`select * from public.${forbiddenTable} limit 1`),
+      ),
+      `SELECT bloqueado em ${forbiddenTable}`,
+    );
+  }
+  await expectError(
+    runAs(db, 'authenticated', STUDENT_IDS[0], () =>
+      db.query(`update public.rooms set phase = 'ended' where id = $1`, [roomId]),
+    ),
+    'UPDATE direto em rooms bloqueado',
+  );
+  await expectError(
+    runAs(db, 'authenticated', STUDENT_IDS[0], () =>
+      db.query(`delete from public.match_players where room_id = $1`, [roomId]),
+    ),
+    'DELETE direto em match_players bloqueado',
+  );
+  console.log('[PASSOU] Bloqueio RLS de leitura em segredos/gabaritos e mutação direta.');
+
+  // 6. Canais Realtime privados (sala, setor, telão)
+  await runAs(db, 'authenticated', STUDENT_IDS[0], async () => {
+    await db.query(`select set_config('realtime.topic', $1, true)`, [`room:${roomId}`]);
+    await db.query(`insert into realtime.messages (topic) values ($1)`, [`room:${roomId}`]);
+    await db.query(`select set_config('realtime.topic', $1, true)`, [
+      `room:${roomId}:sector:cafeteria`,
+    ]);
+    await db.query(`insert into realtime.messages (topic) values ($1)`, [
+      `room:${roomId}:sector:cafeteria`,
+    ]);
+  });
+  await expectError(
+    runAs(db, 'authenticated', OUTSIDER_ID, async () => {
+      await db.query(`select set_config('realtime.topic', $1, true)`, [
+        `room:${roomId}:sector:cafeteria`,
+      ]);
+      await db.query(`insert into realtime.messages (topic) values ($1)`, [
+        `room:${roomId}:sector:cafeteria`,
+      ]);
+    }),
+    'Outsider bloqueado no canal de setor',
+  );
+  await expectError(
+    runAs(db, 'authenticated', STUDENT_IDS[0], async () => {
+      await db.query(`select set_config('realtime.topic', $1, true)`, [`telao:${hubId}`]);
+      await db.query(`insert into realtime.messages (topic) values ($1)`, [`telao:${hubId}`]);
+    }),
+    'Aluno bloqueado no canal telao:<hubId>',
+  );
+  await runAs(db, 'authenticated', TEACHER_ID, async () => {
+    await db.query(`select set_config('realtime.topic', $1, true)`, [`telao:${hubId}`]);
+    await db.query(`insert into realtime.messages (topic) values ($1)`, [`telao:${hubId}`]);
+  });
+  console.log('[PASSOU] RLS em realtime.messages (room:<id>, room:<id>:sector:<n>, telao:<hubId>).');
+
+  // 7. Iniciar partida e verificar que nenhum outro papel vaza em fetch_room_snapshot
+  const startRes = await runAs(db, 'authenticated', TEACHER_ID, async () => {
+    const r = await db.query(`select public.start_match($1) as res`, [roomId]);
+    return r.rows[0].res;
+  });
+  assert.equal(startRes.ok, true);
+
+  let impostorIndices = [];
+  let crewmateIndices = [];
+  for (let i = 0; i < STUDENT_IDS.length; i++) {
+    const snap = await runAs(db, 'authenticated', STUDENT_IDS[i], async () => {
+      const r = await db.query(`select public.fetch_room_snapshot($1) as res`, [roomId]);
+      return r.rows[0].res;
+    });
+    assert.equal(snap.ok, true);
+    assert.equal(snap.revealedRoles, null, 'revealedRoles deve ser null durante a partida');
+    for (const p of snap.room.players) {
+      assert.equal('role' in p, false, 'Jogador público nunca pode conter role');
+    }
+    if (snap.mySecret.role === 'impostor') impostorIndices.push(i);
+    else crewmateIndices.push(i);
+  }
+  assert.equal(impostorIndices.length, 2, 'Devem existir 2 impostores');
+  assert.equal(crewmateIndices.length, 6, 'Devem existir 6 tripulantes');
+
+  const teacherSnap = await runAs(db, 'authenticated', TEACHER_ID, async () => {
+    const r = await db.query(`select public.fetch_room_snapshot($1) as res`, [roomId]);
+    return r.rows[0].res;
+  });
+  assert.equal(teacherSnap.revealedRoles, null);
+
+  await runAs(db, 'authenticated', STUDENT_IDS[crewmateIndices[0]], () =>
+    db.query(`select public.finish_role_reveal($1)`, [roomId]),
+  );
+  console.log('[PASSOU] start_match + fetch_room_snapshot sem vazamento de papéis + finish_role_reveal.');
+
+  // 8. Movimento entre setores (não-adjacente rejeitado, adjacente aceito)
+  const badMove = await runAs(db, 'authenticated', STUDENT_IDS[crewmateIndices[0]], async () => {
+    const r = await db.query(`select public.move_sector($1, 'reator') as res`, [roomId]);
+    return r.rows[0].res;
+  });
+  assert.equal(badMove.ok, false, 'Movimento não-adjacente cafeteria -> reator deve falhar');
+
+  const okMoveCrew = await runAs(db, 'authenticated', STUDENT_IDS[crewmateIndices[0]], async () => {
+    const r = await db.query(`select public.move_sector($1, 'motores') as res`, [roomId]);
+    return r.rows[0].res;
+  });
+  assert.equal(okMoveCrew.ok, true, 'Movimento adjacente cafeteria -> motores deve passar');
+  console.log('[PASSOU] move_sector bloqueia salto não-adjacente e aceita adjacente.');
+
+  // 9. Validação de tarefa passo a passo com seed falso (motores_abastecer)
+  const wrongStep = await runAs(db, 'authenticated', STUDENT_IDS[crewmateIndices[0]], async () => {
+    const r = await db.query(
+      `select public.validate_task_step($1, 'motores_abastecer', 'panel_setup', '{"grid":{"topLeft":1,"topRight":2,"bottomLeft":3,"bottomRight":4}}'::jsonb, 'k1') as res`,
+      [roomId],
+    );
+    return r.rows[0].res;
+  });
+  assert.equal(wrongStep.ok, false);
+
+  const step1 = await runAs(db, 'authenticated', STUDENT_IDS[crewmateIndices[0]], async () => {
+    const r = await db.query(
+      `select public.validate_task_step($1, 'motores_abastecer', 'panel_setup', '{"grid":{"topLeft":11,"topRight":22,"bottomLeft":33,"bottomRight":"x"}}'::jsonb, 'k2') as res`,
+      [roomId],
+    );
+    return r.rows[0].res;
+  });
+  assert.equal(step1.ok, true);
+
+  const step2 = await runAs(db, 'authenticated', STUDENT_IDS[crewmateIndices[0]], async () => {
+    const r = await db.query(
+      `select public.validate_task_step($1, 'motores_abastecer', 'panel_multiply', '{"value":"726"}'::jsonb, 'k3') as res`,
+      [roomId],
+    );
+    return r.rows[0].res;
+  });
+  assert.equal(step2.ok, true);
+
+  const step3 = await runAs(db, 'authenticated', STUDENT_IDS[crewmateIndices[0]], async () => {
+    const r = await db.query(
+      `select public.validate_task_step($1, 'motores_abastecer', 'panel_divide', '{"value":"66"}'::jsonb, 'k4') as res`,
+      [roomId],
+    );
+    return r.rows[0].res;
+  });
+  assert.equal(step3.ok, true);
+  assert.equal(step3.completed, true);
+  console.log('[PASSOU] validate_task_step passo a passo no servidor com seed falso.');
+
+  // 10. Imunidade inicial e eliminação
+  const impUserId = STUDENT_IDS[impostorIndices[0]];
+  const impPlayerId = playerIds[impostorIndices[0]];
+  const victimUserId = STUDENT_IDS[crewmateIndices[0]];
+  const victimPlayerId = playerIds[crewmateIndices[0]];
+
+  await runAs(db, 'authenticated', impUserId, () =>
+    db.query(`select public.move_sector($1, 'motores')`, [roomId]),
+  );
+  const blockedImmunity = await runAs(db, 'authenticated', impUserId, async () => {
+    const r = await db.query(
+      `select public.attempt_elimination($1, $2, 'kill-early') as res`,
+      [roomId, victimPlayerId],
+    );
+    return r.rows[0].res;
+  });
+  assert.equal(blockedImmunity.ok, false, 'Imunidade inicial deve bloquear kill');
+
+  // Avança relógio da imunidade no banco de teste
+  await db.query(
+    `update public.rooms set immunity_ends_at = now() - interval '5 seconds' where id = $1`,
+    [roomId],
+  );
+  const killOk = await runAs(db, 'authenticated', impUserId, async () => {
+    const r = await db.query(
+      `select public.attempt_elimination($1, $2, 'kill-ok') as res`,
+      [roomId, victimPlayerId],
+    );
+    return r.rows[0].res;
+  });
+  assert.equal(killOk.ok, true, 'Eliminação após imunidade no mesmo setor deve funcionar');
+
+  // Tenta segunda eliminação imediatamente -> deve falhar por cooldown
+  const secondVictimPlayerId = playerIds[crewmateIndices[1]];
+  await runAs(db, 'authenticated', STUDENT_IDS[crewmateIndices[1]], () =>
+    db.query(`select public.move_sector($1, 'motores')`, [roomId]),
+  );
+  const blockedCooldown = await runAs(db, 'authenticated', impUserId, async () => {
+    const r = await db.query(
+      `select public.attempt_elimination($1, $2, 'kill-cd') as res`,
+      [roomId, secondVictimPlayerId],
+    );
+    return r.rows[0].res;
+  });
+  assert.equal(blockedCooldown.ok, false, 'Cooldown de kill deve bloquear 2ª eliminação');
+  console.log('[PASSOU] Imunidade inicial, eliminação válida sem killer_id e cooldown.');
+
+  // 11. Sabotagem (acionar + desarmar com seed falso)
+  await runAs(db, 'authenticated', impUserId, () =>
+    db.query(`select public.move_sector($1, 'cafeteria')`, [roomId]),
+  );
+  const sabTrig = await runAs(db, 'authenticated', impUserId, async () => {
+    const r = await db.query(
+      `select public.trigger_sabotage($1, 'sabotage_cafeteria', '{"verdict":"impostor","justificationId":"fake_sab_trigger"}'::jsonb, 'sab-1') as res`,
+      [roomId],
+    );
+    return r.rows[0].res;
+  });
+  assert.equal(sabTrig.ok, true, 'Impostor deve conseguir armar sabotagem na Cafeteria');
+
+  const sabResolve = await runAs(
+    db,
+    'authenticated',
+    STUDENT_IDS[crewmateIndices[2]],
+    async () => {
+      const r = await db.query(
+        `select public.resolve_sabotage($1, 'triage_submit', '{"verdict":"crewmate","justificationId":"fake_sab_ok"}'::jsonb, 'sab-res-1') as res`,
+        [roomId],
+      );
+      return r.rows[0].res;
+    },
+  );
+  assert.equal(sabResolve.ok, true);
+  assert.equal(sabResolve.completed, true);
+  console.log('[PASSOU] trigger_sabotage + resolve_sabotage.');
+
+  // 12. Reunião, chat isolado de fantasmas, votação, ejeção, retomada e fim de jogo
+  const callRes = await runAs(
+    db,
+    'authenticated',
+    STUDENT_IDS[crewmateIndices[2]],
+    async () => {
+      const r = await db.query(
+        `select public.call_meeting($1, 'emergency_button', null, 'meet-1') as res`,
+        [roomId],
+      );
+      return r.rows[0].res;
+    },
+  );
+  assert.equal(callRes.ok, true);
+
+  await runAs(db, 'authenticated', victimUserId, () =>
+    db.query(`select public.send_meeting_chat($1, 'Sou fantasma!', 'ghost')`, [roomId]),
+  );
+  const aliveChat = await runAs(db, 'authenticated', STUDENT_IDS[crewmateIndices[2]], () =>
+    db.query(`select public.send_meeting_chat($1, 'Vi suspeito!', 'meeting_alive')`, [roomId]),
+  );
+  assert.equal(aliveChat.rows[0].send_meeting_chat.ok, true);
+
+  // Jogador vivo NÃO lê mensagem de fantasma pelo RLS
+  const aliveReadGhost = await runAs(
+    db,
+    'authenticated',
+    STUDENT_IDS[crewmateIndices[2]],
+    () => db.query(`select * from public.meeting_messages where room_id = $1 and channel = 'ghost'`, [roomId]),
+  );
+  assert.equal(aliveReadGhost.rows.length, 0, 'Jogador vivo não pode ler chat de fantasmas');
+
+  await runAs(db, 'authenticated', TEACHER_ID, () =>
+    db.query(`select public.advance_meeting_to_voting($1)`, [roomId]),
+  );
+
+  // Todos os vivos votam no Impostor 1
+  for (const idx of [...crewmateIndices.slice(1), impostorIndices[1]]) {
+    await runAs(db, 'authenticated', STUDENT_IDS[idx], () =>
+      db.query(`select public.cast_vote($1, $2, false)`, [roomId, impPlayerId]),
+    );
+  }
+  const finRes = await runAs(db, 'authenticated', TEACHER_ID, async () => {
+    const r = await db.query(`select public.finalize_voting($1) as res`, [roomId]);
+    return r.rows[0].res;
+  });
+  assert.equal(finRes.ok, true);
+
+  const resumeRes = await runAs(db, 'authenticated', TEACHER_ID, async () => {
+    const r = await db.query(`select public.resume_after_ejection($1) as res`, [roomId]);
+    return r.rows[0].res;
+  });
+  assert.equal(resumeRes.ok, true);
+
+  // Testa tick_room_phase e ejeta o 2º impostor para concluir até 'ended'
+  await runAs(db, 'authenticated', TEACHER_ID, () =>
+    db.query(`select public.tick_room_phase($1)`, [roomId]),
+  );
+  await runAs(db, 'authenticated', STUDENT_IDS[crewmateIndices[1]], () =>
+    db.query(`select public.move_sector($1, 'cafeteria')`, [roomId]),
+  );
+  await runAs(db, 'authenticated', STUDENT_IDS[crewmateIndices[1]], () =>
+    db.query(`select public.call_meeting($1, 'emergency_button', null, 'meet-2')`, [roomId]),
+  );
+  await runAs(db, 'authenticated', TEACHER_ID, () =>
+    db.query(`select public.advance_meeting_to_voting($1)`, [roomId]),
+  );
+  const secondImpId = playerIds[impostorIndices[1]];
+  for (const idx of crewmateIndices.slice(1)) {
+    await runAs(db, 'authenticated', STUDENT_IDS[idx], () =>
+      db.query(`select public.cast_vote($1, $2, false)`, [roomId, secondImpId]),
+    );
+  }
+  await runAs(db, 'authenticated', TEACHER_ID, () =>
+    db.query(`select public.finalize_voting($1)`, [roomId]),
+  );
+  await runAs(db, 'authenticated', TEACHER_ID, () =>
+    db.query(`select public.resume_after_ejection($1)`, [roomId]),
+  );
+
+  const endSnap = await runAs(db, 'authenticated', STUDENT_IDS[crewmateIndices[1]], async () => {
+    const r = await db.query(`select public.fetch_room_snapshot($1) as res`, [roomId]);
+    return r.rows[0].res;
+  });
+  assert.equal(endSnap.room.phase, 'ended', 'Partida deve encerrar ao ejetar todos os impostores');
+  assert.equal(endSnap.room.winner, 'crewmate');
+
+  const reportRes = await runAs(db, 'authenticated', TEACHER_ID, async () => {
+    const r = await db.query(`select public.get_teacher_room_report($1) as res`, [roomId]);
+    return r.rows[0].res;
+  });
+  assert.equal(reportRes.ok, true);
+  assert.ok(reportRes.summary.totalAttempts >= 2);
+  console.log('[PASSOU] Reunião, isolamento de chat fantasma, votação, tick_room_phase, vitória e get_teacher_room_report.');
+  console.log('\n=== TODAS AS MIGRATIONS E RPCS PASSARAM NO POSTGRES REAL (PGLITE) ===');
+}
+
+main().catch((err) => {
+  console.error('\n[FALHOU PGLITE]:', err);
+  process.exit(1);
+});

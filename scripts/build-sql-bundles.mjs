@@ -1,0 +1,109 @@
+/**
+ * Gera os dois bundles prontos para copiar e colar no SQL Editor do Supabase:
+ * 1. supabase/bundle_for_sql_editor.sql (público: 0001..0004 concatenadas + queries de verificação)
+ * 2. supabase/seed_private/bundle_private.sql (gitignored: gabaritos reais idempotentes + contagem)
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT_DIR = path.resolve(__dirname, '..');
+
+function read(relPath) {
+  return fs.readFileSync(path.join(ROOT_DIR, relPath), 'utf8').trim();
+}
+
+export function buildSqlBundles() {
+  const m1 = read('supabase/migrations/0001_schema_and_rls.sql');
+  const m2 = read('supabase/migrations/0002_seed_skeld_catalog.sql');
+  const m3 = read('supabase/migrations/0003_auth_and_snapshot_rpc.sql');
+  const m4 = read('supabase/migrations/0004_game_rpcs.sql');
+
+  const publicBundle = `-- ============================================================================
+-- BUNDLE ÚNICO PARA O SQL EDITOR DO SUPABASE (PÚBLICO / SEM GABARITOS)
+-- Projeto: Operação Nave Skeld (Among Us Educacional)
+-- Execute este arquivo ANTES de colar supabase/seed_private/bundle_private.sql.
+-- ============================================================================
+
+-- >>> SEÇÃO 1/4: 0001_schema_and_rls.sql <<<
+${m1}
+
+-- >>> SEÇÃO 2/4: 0002_seed_skeld_catalog.sql <<<
+${m2}
+
+-- >>> SEÇÃO 3/4: 0003_auth_and_snapshot_rpc.sql <<<
+${m3}
+
+-- >>> SEÇÃO 4/4: 0004_game_rpcs.sql <<<
+${m4}
+
+-- ============================================================================
+-- VERIFICAÇÃO FINAL AUTOMÁTICA (confira os resultados na aba Results)
+-- ============================================================================
+select
+  tablename,
+  rowsecurity as rls_habilitado
+from pg_tables
+where schemaname = 'public'
+order by tablename;
+
+select
+  count(*)::int as total_tabelas_publicas,
+  count(*) filter (where rowsecurity)::int as tabelas_com_rls
+from pg_tables
+where schemaname = 'public';
+
+select
+  routine_name as funcao_rpc
+from information_schema.routines
+where routine_schema = 'public'
+  and routine_type = 'FUNCTION'
+order by routine_name;
+
+select
+  count(*)::int as total_arestas_skeld
+from public.sector_edges;
+
+select id, updated_at from public.healthcheck where id = 1;
+`;
+
+  fs.writeFileSync(
+    path.join(ROOT_DIR, 'supabase/bundle_for_sql_editor.sql'),
+    publicBundle,
+    'utf8',
+  );
+
+  const privateSeedPath = path.join(ROOT_DIR, 'supabase/seed_private/0002_private_answer_keys.sql');
+  let privateGenerated = false;
+  if (fs.existsSync(privateSeedPath)) {
+    const privRaw = fs.readFileSync(privateSeedPath, 'utf8').trim();
+    const privateBundle = `-- ============================================================================
+-- BUNDLE PRIVADO (GITIGNORED): GABARITOS REAIS DA SEQUÊNCIA DIDÁTICA
+-- NUNCA versionar este arquivo no GitHub público.
+-- Cole no SQL Editor do Supabase APÓS executar supabase/bundle_for_sql_editor.sql.
+-- ============================================================================
+
+${privRaw}
+
+-- Verificação dos gabaritos inseridos:
+select count(*)::int as total_tasks_com_gabarito from public.task_answer_keys;
+select count(*)::int as total_sabotagens_com_gabarito from public.sabotage_answer_keys;
+`;
+    fs.writeFileSync(
+      path.join(ROOT_DIR, 'supabase/seed_private/bundle_private.sql'),
+      privateBundle,
+      'utf8',
+    );
+    privateGenerated = true;
+  }
+
+  return { publicGenerated: true, privateGenerated };
+}
+
+const isCli = path.resolve(process.argv[1] || '') === __filename;
+if (isCli) {
+  const res = buildSqlBundles();
+  console.log('Bundles SQL gerados:', res);
+}

@@ -1,0 +1,37 @@
+{
+  "name": "operacao-nave-skeld",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "preview": "vite preview",
+    "verify:rls": "node scripts/verify-rls.mjs",
+    "test:load": "node scripts/load-test-49.mjs",
+    "test:sql": "node scripts/test-sql-pglite.mjs",
+    "sql:bundle": "node scripts/build-sql-bundles.mjs",
+    "sb:export": "node scripts/exportar-segundo-cerebro.mjs",
+    "sb:audit": "node scripts/auditar-segundo-cerebro.mjs",
+    "sb:fix": "node scripts/auditar-segundo-cerebro.mjs --fix",
+    "sb:fechar": "node scripts/fechar-etapa.mjs"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.120.0",
+    "lucide-react": "^0.469.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "sharp": "^0.35.6",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.11",
+    "vitest": "^2.1.8"
+  }
+}
