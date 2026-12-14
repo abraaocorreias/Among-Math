@@ -54,6 +54,29 @@ async function runAs(db, role, userId, fn) {
   }
 }
 
+// Executa como usuário e DESFAZ tudo ao final (testar um efeito sem alterar o restante do roteiro)
+async function runAsRollback(db, role, userId, fn) {
+  await db.exec('BEGIN');
+  try {
+    await db.query(`select set_config('request.jwt.claim.sub', $1, true)`, [userId ?? '']);
+    await db.exec(`SET LOCAL ROLE ${role}`);
+    return await fn();
+  } finally {
+    await db.exec('ROLLBACK');
+  }
+}
+
+// Resposta correta de um desafio (lida como superusuário; o aluno nunca enxerga o gabarito)
+async function correctAnswerFor(db, challengeId) {
+  const r = await db.query(
+    `select q.format, q.answer_spec from public.player_quick_challenges c
+     join public.quick_question_bank q on q.id = c.question_id where c.id = $1`,
+    [challengeId],
+  );
+  const { format, answer_spec: spec } = r.rows[0];
+  return format === 'match_pairs' ? { pairs: spec.pairs } : { value: String(spec.correct) };
+}
+
 async function expectError(promise, label) {
   let failed = false;
   try {
@@ -158,7 +181,20 @@ async function main() {
   await db.exec(readSql('supabase/migrations/0004_game_rpcs.sql'));
   await db.exec(readSql('supabase/migrations/0005_teacher_panel_and_telao.sql'));
   await db.exec(readSql('supabase/migrations/0006_stability_hot_path.sql'));
-  console.log('[PASSOU] Migrations 0001–0006 + seed falso aplicadas sem erros SQL.');
+  await db.exec(readSql('supabase/migrations/0007_impostor_charges_quick_challenges.sql'));
+  await db.exec(readSql('supabase/migrations/0008_quick_modules_potenciacao_radiciacao.sql'));
+  await db.exec(readSql('supabase/migrations/0009_unified_topics_telao.sql'));
+  // Banco FALSO de desafios rápidos (os reais ficam em supabase/seed_private/, fora do Git)
+  await db.exec(`
+    insert into public.quick_question_bank (id, topic, family, format, tier, prompt, answer_spec, hint) values
+      ('fake_q1', 'proporcao', 'Q1', 'pick_card', 'relampago', '{"text":"Fake 1","options":["a","b","c","d"]}', '{"correct":"b"}', 'Dica fake 1'),
+      ('fake_q2', 'proporcao', 'Q1', 'fill_number', 'relampago', '{"text":"Fake 2"}', '{"correct":"12"}', 'Dica fake 2'),
+      ('fake_q3', 'tales', 'R3', 'match_pairs', 'relampago', '{"left":["x","y"],"right":["1","2"]}', '{"pairs":{"x":"1","y":"2"}}', 'Dica fake 3'),
+      ('fake_q4', 'potenciacao', 'P4', 'eject_false', 'relampago', '{"options":["p","q","r","s"]}', '{"correct":"r"}', 'Dica fake 4'),
+      ('fake_q5', 'potenciacao', 'P4', 'eject_false', 'relampago', '{"options":["k","l","m","n"]}', '{"correct":"m"}', 'Dica fake 5')
+    on conflict (id) do nothing;
+  `);
+  console.log('[PASSOU] Migrations 0001–0009 + seed falso aplicadas sem erros SQL.');
 
   // 3. Professor autorizado cria sala; aluno anônimo E usuário não-anônimo fora da allowlist são bloqueados
   await expectError(
@@ -374,6 +410,22 @@ async function main() {
     return r.rows[0].res;
   });
   assert.equal(wrongStep.ok, false);
+  assert.equal(wrongStep.lockSeconds, 4, '1º erro aplica pausa anti-chute de 4s');
+  assert.ok(wrongStep.lockedUntil > Date.now(), 'pausa deve vir com lockedUntil no futuro');
+
+  const lockedStep = await runAs(db, 'authenticated', STUDENT_IDS[crewmateIndices[0]], async () => {
+    const r = await db.query(
+      `select public.validate_task_step($1, 'motores_abastecer', 'panel_setup', '{"grid":{"topLeft":11,"topRight":22,"bottomLeft":33,"bottomRight":"x"}}'::jsonb, 'k1b') as res`,
+      [roomId],
+    );
+    return r.rows[0].res;
+  });
+  assert.equal(lockedStep.locked, true, 'Durante a pausa nenhuma tentativa é avaliada (nem a certa)');
+  // Simula o fim da pausa de 4s
+  await db.query(
+    `update public.player_secrets set answer_locked_until = now() - interval '1 second' where player_id = $1`,
+    [playerIds[crewmateIndices[0]]],
+  );
 
   const step1 = await runAs(db, 'authenticated', STUDENT_IDS[crewmateIndices[0]], async () => {
     const r = await db.query(
@@ -449,20 +501,173 @@ async function main() {
     return r.rows[0].res;
   });
   assert.equal(blockedCooldown.ok, false, 'Cooldown de kill deve bloquear 2ª eliminação');
+  assert.equal(killOk.killCharges, 0, '1ª eliminação consome a carga inicial');
   console.log('[PASSOU] Imunidade inicial, eliminação válida sem killer_id e cooldown.');
+
+  // 10b. 0007: 2ª eliminação TRAVADA até acertar 1 desafio rápido
+  await db.query(
+    `update public.player_secrets set last_kill_at = now() - interval '10 minutes' where player_id = $1`,
+    [impPlayerId],
+  );
+  const needsRecharge = await runAs(db, 'authenticated', impUserId, async () => {
+    const r = await db.query(`select public.attempt_elimination($1, $2, 'kill-2a') as res`, [roomId, secondVictimPlayerId]);
+    return r.rows[0].res;
+  });
+  assert.equal(needsRecharge.ok, false);
+  assert.equal(needsRecharge.needsRecharge, true, 'Sem carga, a 2ª eliminação exige desafio');
+  assert.match(needsRecharge.error, /Responda 1 desafio rápido/);
+
+  // Tripulante não consegue pedir recarga (resposta genérica, sem confirmar papel)
+  const crewAsk = await runAs(db, 'authenticated', STUDENT_IDS[crewmateIndices[2]], async () => {
+    const r = await db.query(`select public.request_quick_challenge($1, 'kill_recharge') as res`, [roomId]);
+    return r.rows[0].res;
+  });
+  assert.equal(crewAsk.ok, false);
+  assert.equal(crewAsk.error, 'Ação indisponível.');
+
+  const recharge = await runAs(db, 'authenticated', impUserId, async () => {
+    const r = await db.query(`select public.request_quick_challenge($1, 'kill_recharge') as res`, [roomId]);
+    return r.rows[0].res;
+  });
+  assert.equal(recharge.ok, true);
+  const rechargeText = JSON.stringify(recharge);
+  assert.equal(/answer_spec|correct|hint|Dica fake/.test(rechargeText), false, 'Desafio nunca leva gabarito/dica');
+  const rechargeAgain = await runAs(db, 'authenticated', impUserId, async () => {
+    const r = await db.query(`select public.request_quick_challenge($1, 'kill_recharge') as res`, [roomId]);
+    return r.rows[0].res;
+  });
+  assert.equal(rechargeAgain.challengeId, recharge.challengeId, 'Pedir de novo reaproveita o desafio aberto (sem rolar pergunta)');
+
+  const rightAnswer = await correctAnswerFor(db, recharge.challengeId);
+  const rechargeOk = await runAs(db, 'authenticated', impUserId, async () => {
+    const r = await db.query(`select public.answer_quick_challenge($1, $2::jsonb, 'qa-1') as res`, [
+      recharge.challengeId,
+      JSON.stringify(rightAnswer),
+    ]);
+    return r.rows[0].res;
+  });
+  assert.equal(rechargeOk.correct, true);
+  assert.equal(rechargeOk.killCharges, 1, 'Acerto concede +1 carga');
+
+  const rechargeCap = await runAs(db, 'authenticated', impUserId, async () => {
+    const r = await db.query(`select public.request_quick_challenge($1, 'kill_recharge') as res`, [roomId]);
+    return r.rows[0].res;
+  });
+  assert.equal(rechargeCap.ok, false, 'Teto de 1 carga acumulada');
+
+  const secondKill = await runAsRollback(db, 'authenticated', impUserId, async () => {
+    const r = await db.query(`select public.attempt_elimination($1, $2, 'kill-2b') as res`, [roomId, secondVictimPlayerId]);
+    return r.rows[0].res;
+  });
+  assert.equal(secondKill.ok, true, '2ª eliminação liberada após acertar o desafio');
+  assert.equal(secondKill.killCharges, 0);
+
+  // Sigilo: cargas só no mySecret do próprio Impostor
+  const impSnap = await runAs(db, 'authenticated', impUserId, async () => {
+    const r = await db.query(`select public.fetch_room_snapshot($1) as res`, [roomId]);
+    return r.rows[0].res;
+  });
+  assert.equal(impSnap.mySecret.killCharges, 1);
+  assert.equal(impSnap.mySecret.sabotageUnlocked, false);
+  const crewSnap = await runAs(db, 'authenticated', STUDENT_IDS[crewmateIndices[2]], async () => {
+    const r = await db.query(`select public.fetch_room_snapshot($1) as res`, [roomId]);
+    return r.rows[0].res;
+  });
+  const crewSnapText = JSON.stringify(crewSnap);
+  assert.equal(/killCharges|sabotageUnlocked|kill_charges/.test(crewSnapText), false, 'Tripulante nunca vê cargas do Impostor');
+  await expectError(
+    runAs(db, 'authenticated', impUserId, () => db.query(`select * from public.quick_question_bank`)),
+    'Banco de perguntas é inacessível ao cliente',
+  );
+  await expectError(
+    runAs(db, 'authenticated', impUserId, () => db.query(`select * from public.player_quick_challenges`)),
+    'Desafios emitidos são inacessíveis ao cliente',
+  );
+  console.log('[PASSOU] 1ª eliminação livre → 2ª bloqueada → desafio acertado libera (teto 1, sem vazamento).');
 
   // 11. Sabotagem (acionar + desarmar com seed falso)
   await runAs(db, 'authenticated', impUserId, () =>
     db.query(`select public.move_sector($1, 'cafeteria')`, [roomId]),
   );
-  const sabTrig = await runAs(db, 'authenticated', impUserId, async () => {
+  // 0007: sabotar exige 1 desafio rápido ACERTADO (o antigo "faça errado de propósito" não vale mais)
+  const sabLocked = await runAs(db, 'authenticated', impUserId, async () => {
     const r = await db.query(
-      `select public.trigger_sabotage($1, 'sabotage_cafeteria', '{"verdict":"impostor","justificationId":"fake_sab_trigger"}'::jsonb, 'sab-1') as res`,
+      `select public.trigger_sabotage($1, 'sabotage_cafeteria', '{"verdict":"impostor","justificationId":"fake_sab_trigger"}'::jsonb, 'sab-0') as res`,
       [roomId],
     );
     return r.rows[0].res;
   });
-  assert.equal(sabTrig.ok, true, 'Impostor deve conseguir armar sabotagem na Cafeteria');
+  assert.equal(sabLocked.ok, false);
+  assert.equal(sabLocked.needsUnlock, true, 'Sem desafio acertado não há sabotagem');
+
+  const sabQ1 = await runAs(db, 'authenticated', impUserId, async () => {
+    const r = await db.query(`select public.request_quick_challenge($1, 'sabotage_unlock') as res`, [roomId]);
+    return r.rows[0].res;
+  });
+  assert.equal(sabQ1.ok, true);
+  const sabWrong = await runAs(db, 'authenticated', impUserId, async () => {
+    const r = await db.query(`select public.answer_quick_challenge($1, '{"value":"resposta-errada"}'::jsonb, 'qa-2') as res`, [sabQ1.challengeId]);
+    return r.rows[0].res;
+  });
+  assert.equal(sabWrong.correct, false);
+  assert.equal(sabWrong.lockSeconds, 4);
+  assert.ok(typeof sabWrong.hint === 'string' && sabWrong.hint.length > 0, 'Erro devolve dica curta');
+  assert.equal(sabWrong.sabotageUnlocked, false);
+  const sabDuringLock = await runAs(db, 'authenticated', impUserId, async () => {
+    const r = await db.query(`select public.request_quick_challenge($1, 'sabotage_unlock') as res`, [roomId]);
+    return r.rows[0].res;
+  });
+  assert.equal(sabDuringLock.locked, true, 'Pausa anti-chute também vale para o Impostor');
+  await db.query(
+    `update public.player_secrets set answer_locked_until = now() - interval '1 second' where player_id = $1`,
+    [impPlayerId],
+  );
+  const sabQ2 = await runAs(db, 'authenticated', impUserId, async () => {
+    const r = await db.query(`select public.request_quick_challenge($1, 'sabotage_unlock') as res`, [roomId]);
+    return r.rows[0].res;
+  });
+  assert.notEqual(sabQ2.challengeId, sabQ1.challengeId, 'Após erro, sorteia NOVO desafio');
+  const sabAnswer = await correctAnswerFor(db, sabQ2.challengeId);
+  const sabRight = await runAs(db, 'authenticated', impUserId, async () => {
+    const r = await db.query(`select public.answer_quick_challenge($1, $2::jsonb, 'qa-3') as res`, [
+      sabQ2.challengeId,
+      JSON.stringify(sabAnswer),
+    ]);
+    return r.rows[0].res;
+  });
+  assert.equal(sabRight.correct, true);
+  assert.equal(sabRight.sabotageUnlocked, true);
+
+  const sabTrig = await runAs(db, 'authenticated', impUserId, async () => {
+    const r = await db.query(`select public.trigger_sabotage($1, 'sabotage_cafeteria', '{}'::jsonb, 'sab-1') as res`, [roomId]);
+    return r.rows[0].res;
+  });
+  assert.equal(sabTrig.ok, true, 'Impostor deve conseguir armar sabotagem após acertar o desafio');
+  const unlockConsumed = await db.query(`select sabotage_unlocked from public.player_secrets where player_id = $1`, [impPlayerId]);
+  assert.equal(unlockConsumed.rows[0].sabotage_unlocked, false, 'Desbloqueio é consumido no uso');
+
+  // Telão: recargas do Impostor (quick:imp:*) fora da estatística pública durante a partida
+  const impLogs = await db.query(`select count(*)::int as n from public.task_attempt_logs where task_id like 'quick:imp:%'`);
+  assert.equal(impLogs.rows[0].n, 3, 'Tentativas do Impostor alimentam o relatório do professor');
+  const telaoMid = await runAs(db, 'authenticated', TEACHER_ID, async () => {
+    const r = await db.query(`select public.get_telao_public_snapshot(null) as res`);
+    return r.rows[0].res;
+  });
+  const midTopics = (telaoMid.topics ?? []).map((t) => t.mathTopic);
+  const midAttempts = (telaoMid.topics ?? []).reduce((acc, t) => acc + t.attempts, 0);
+  const publicLogs = await db.query(
+    `select count(*)::int as n from public.task_attempt_logs where task_id not like 'quick:imp:%'`,
+  );
+  assert.equal(
+    midAttempts,
+    publicLogs.rows[0].n,
+    'Telão não pode contar recargas do Impostor durante a partida',
+  );
+  assert.ok(midTopics.length > 0, 'Telão continua mostrando as tasks reais');
+  const allowedLabels = ['Potenciação', 'Radiciação', 'Proporção e Regra de Três', 'Teorema de Tales', 'Revisão Integrada', 'Outros desafios'];
+  for (const t of telaoMid.topics) {
+    assert.ok(allowedLabels.includes(t.mathTopic), `Tema do Telão fora do conjunto unificado: ${t.mathTopic}`);
+  }
 
   const sabResolve = await runAs(
     db,
@@ -478,7 +683,7 @@ async function main() {
   );
   assert.equal(sabResolve.ok, true);
   assert.equal(sabResolve.completed, true);
-  console.log('[PASSOU] trigger_sabotage + resolve_sabotage.');
+  console.log('[PASSOU] Sabotagem exige desafio acertado (erro = pausa + dica + nova variante), Telão sem recargas + resolve_sabotage.');
 
   // 12. Reunião, chat isolado de fantasmas, votação, ejeção, retomada e fim de jogo
   const callRes = await runAs(
@@ -754,6 +959,157 @@ async function main() {
     'anon não pode escrever diretamente em healthcheck',
   );
   console.log('[PASSOU] Estabilidade 0006: hot path sem trava da sala, tick no-op barato e keep-alive com escrita.');
+
+  // 15. 0008: módulo rápido Potência & Raiz com tasks-estação (desafio por aluno, crédito, vitória)
+  await runAs(db, 'authenticated', TEACHER_ID, () => db.query(`select public.reset_room_to_lobby($1)`, [roomId]));
+  const cfgPot = await runAs(db, 'authenticated', TEACHER_ID, async () => {
+    const r = await db.query(`select public.update_room_config($1, '{"missionModule":"pot_rad"}'::jsonb) as res`, [roomId]);
+    return r.rows[0].res;
+  });
+  assert.equal(cfgPot.ok, true);
+  const potRoom = await db.query(`select assigned_task_ids, total_task_blocks from public.rooms where id = $1`, [roomId]);
+  assert.equal(potRoom.rows[0].total_task_blocks, 6);
+  assert.deepEqual(potRoom.rows[0].assigned_task_ids, [
+    'pot_cartas_energia', 'pot_fusao_reatores', 'pot_ejetar_erro', 'rad_raiz_exata', 'rad_painel_quadrado', 'rad_pareamento',
+  ]);
+  await runAs(db, 'authenticated', TEACHER_ID, () => db.query(`select public.start_match($1)`, [roomId]));
+  await db.query(`update public.rooms set phase = 'playing' where id = $1`, [roomId]);
+  const roles = await db.query(
+    `select ps.player_id, ps.role, mp.user_id from public.player_secrets ps
+     join public.match_players mp on mp.id = ps.player_id where ps.room_id = $1 order by mp.joined_at`,
+    [roomId],
+  );
+  const crewRows = roles.rows.filter((r) => r.role === 'crewmate');
+  const impRow = roles.rows.find((r) => r.role === 'impostor');
+  const crewA = crewRows[0];
+  const crewB = crewRows[1];
+  const askStation = (userId, taskId) =>
+    runAs(db, 'authenticated', userId, async () => {
+      const r = await db.query(`select public.request_quick_challenge($1, 'task', $2) as res`, [roomId, taskId]);
+      return r.rows[0].res;
+    });
+  const answer = (userId, challengeId, ans, key) =>
+    runAs(db, 'authenticated', userId, async () => {
+      const r = await db.query(`select public.answer_quick_challenge($1, $2::jsonb, $3) as res`, [challengeId, JSON.stringify(ans), key]);
+      return r.rows[0].res;
+    });
+
+  assert.equal((await askStation(crewA.user_id, 'rad_raiz_exata')).ok, false, 'Estação de outro setor é recusada');
+  assert.match((await askStation(crewA.user_id, 'motores_abastecer')).error, /não usa desafio rápido/);
+
+  const st1 = await askStation(crewA.user_id, 'pot_ejetar_erro');
+  assert.equal(st1.ok, true);
+  assert.equal(st1.format, 'eject_false');
+  assert.equal(st1.taskId, 'pot_ejetar_erro');
+  assert.equal(/correct|hint|Dica fake/.test(JSON.stringify(st1)), false, 'Estação não leva gabarito/dica');
+  const st1Wrong = await answer(crewA.user_id, st1.challengeId, { value: 'resposta-errada' }, 'st-1');
+  assert.equal(st1Wrong.correct, false);
+  assert.equal(st1Wrong.lockSeconds, 4);
+  assert.ok(st1Wrong.hint, 'Erro na estação mostra dica curta');
+  await db.query(`update public.player_secrets set answer_locked_until = now() - interval '1 second' where player_id = $1`, [crewA.player_id]);
+  const st2 = await askStation(crewA.user_id, 'pot_ejetar_erro');
+  assert.notEqual(st2.challengeId, st1.challengeId);
+  const st2Ans = await correctAnswerFor(db, st2.challengeId);
+  const st2Ok = await answer(crewA.user_id, st2.challengeId, st2Ans, 'st-2');
+  assert.equal(st2Ok.correct, true);
+  assert.equal(st2Ok.completed, true);
+  const credA = await db.query(`select count(*)::int as n from public.credited_player_tasks where room_id = $1 and player_id = $2`, [roomId, crewA.player_id]);
+  assert.equal(credA.rows[0].n, 1, 'Estação concluída credita a barra coletiva');
+  assert.match((await askStation(crewA.user_id, 'pot_ejetar_erro')).error, /já concluída/);
+
+  // Impostor faz a estação como disfarce: não move a barra real
+  const impSt = await askStation(impRow.user_id, 'pot_ejetar_erro');
+  const impStAns = await correctAnswerFor(db, impSt.challengeId);
+  const impStOk = await answer(impRow.user_id, impSt.challengeId, impStAns, 'st-imp');
+  assert.equal(impStOk.correct, true);
+  const credTotal = await db.query(`select count(*)::int as n from public.credited_player_tasks where room_id = $1`, [roomId]);
+  assert.equal(credTotal.rows[0].n, 1, 'Disfarce do Impostor não credita a barra');
+  const impLogRow = await db.query(
+    `select as_impostor_disguise, topic from public.task_attempt_logs where room_id = $1 and player_id = $2 and task_id = 'pot_ejetar_erro'`,
+    [roomId, impRow.player_id],
+  );
+  assert.equal(impLogRow.rows[0].as_impostor_disguise, true);
+  assert.equal(impLogRow.rows[0].topic, 'potenciacao');
+
+  // Última estação do último tripulante fecha a barra em 100% => vitória da tripulação
+  const stations = potRoom.rows[0].assigned_task_ids;
+  for (const c of crewRows) {
+    for (const t of stations) {
+      if (c.player_id === crewB.player_id && t === 'pot_ejetar_erro') continue;
+      await db.query(
+        `insert into public.credited_player_tasks (room_id, player_id, task_id) values ($1, $2, $3) on conflict do nothing`,
+        [roomId, c.player_id, t],
+      );
+    }
+  }
+  const lastSt = await askStation(crewB.user_id, 'pot_ejetar_erro');
+  const lastAns = await correctAnswerFor(db, lastSt.challengeId);
+  const lastOk = await answer(crewB.user_id, lastSt.challengeId, lastAns, 'st-last');
+  assert.equal(lastOk.completed, true);
+  const endPot = await db.query(`select phase, winner, completed_task_blocks from public.rooms where id = $1`, [roomId]);
+  assert.equal(endPot.rows[0].completed_task_blocks, 6);
+  assert.equal(endPot.rows[0].phase, 'ended');
+  assert.equal(endPot.rows[0].winner, 'crewmate');
+  console.log('[PASSOU] Módulo Potência & Raiz (0008): estações por setor, variante por aluno, pausa+dica, disfarce e vitória por barra.');
+  // 16. (Opcional, local) Banco REAL de desafios: SQL válido, resposta certa aceita, nenhuma
+  // alternativa errada aceita por engano (ex.: "1.000" vs "1"). Arquivo gitignored.
+  const realBankPath = path.join(ROOT_DIR, 'supabase/seed_private/0004_private_quick_questions.sql');
+  if (fs.existsSync(realBankPath)) {
+    await db.exec(fs.readFileSync(realBankPath, 'utf8'));
+    const bankCheck = await db.query(`
+      with q as (
+        select id, format, answer_spec, prompt from public.quick_question_bank where id not like 'fake_%'
+      )
+      select
+        (select count(*)::int from q) as total,
+        (select count(*)::int from q where not public._check_quick_answer(
+          format, answer_spec,
+          case when format = 'match_pairs' then jsonb_build_object('pairs', answer_spec -> 'pairs')
+               else jsonb_build_object('value', answer_spec ->> 'correct') end)) as certas_recusadas,
+        (select count(*)::int from q, jsonb_array_elements_text(coalesce(q.prompt -> 'options', '[]'::jsonb)) o(opt)
+          where opt <> q.answer_spec ->> 'correct'
+            and public._check_quick_answer(q.format, q.answer_spec, jsonb_build_object('value', opt))) as erradas_aceitas
+    `);
+    const bc = bankCheck.rows[0];
+    assert.ok(bc.total >= 150, `Banco real deveria ter >= 150 perguntas (tem ${bc.total})`);
+    assert.equal(bc.certas_recusadas, 0, 'Toda resposta certa do banco real deve ser aceita');
+    assert.equal(bc.erradas_aceitas, 0, 'Nenhuma alternativa errada pode ser aceita');
+    console.log(`[PASSOU] Banco privado real: ${bc.total} perguntas válidas no corretor do servidor.`);
+  } else {
+    console.log('[AVISO] Banco privado real ausente (seed_private): validação do corretor pulada.');
+  }
+
+  // 17. 0009: tema unificado (paridade com src/game/topics.ts — mesma tabela no Vitest)
+  const topicCases = [
+    ['fuel_ratio', null, 'cafeteria_combustivel', 'proporcao'],
+    ['false_proportion_triage', null, 'cafeteria_falsa_proporcao', 'proporcao'],
+    ['warehouse_two_stage', null, 'armazem_calibracao', 'proporcao'],
+    ['panel_2x2', null, 'motores_abastecer', 'proporcao'],
+    ['tales_panel_2x2', null, 'eletrica_nivel1', 'tales'],
+    ['shadows_panel_2x2', null, 'comunicacoes_sombras', 'integrada'],
+    ['medbay_scan', null, 'medbay_scan', 'integrada'],
+    ['pick_card', 'potenciacao', 'quick:imp:p1_001', 'potenciacao'],
+    ['pot_cartas_energia', 'potenciacao', 'pot_cartas_energia', 'potenciacao'],
+    ['rad_raiz_exata', null, 'rad_raiz_exata', 'radiciacao'],
+    ['Teorema de Tales', null, 'x', 'tales'],
+    ['Integração: Tales + Proporção', null, 'x', 'integrada'],
+    ['algo_novo', null, 'x', 'outros'],
+  ];
+  for (const [mt, tp, tid, expected] of topicCases) {
+    const r = await db.query(`select public._unified_topic_key($1, $2, $3) as k`, [mt, tp, tid]);
+    assert.equal(r.rows[0].k, expected, `_unified_topic_key(${mt}, ${tp}, ${tid})`);
+  }
+  const report = await runAs(db, 'authenticated', TEACHER_ID, async () => {
+    const r = await db.query(`select public.get_teacher_room_report($1) as res`, [roomId]);
+    return r.rows[0].res;
+  });
+  assert.ok((report.topics ?? []).length > 0, 'Relatório do professor traz temas');
+  for (const t of report.topics) {
+    assert.ok(allowedLabels.includes(t.mathTopic), `Tema do relatório fora do conjunto: ${t.mathTopic}`);
+    assert.ok(typeof t.topicKey === 'string', 'Relatório traz a chave do tema');
+  }
+  console.log('[PASSOU] Tema unificado (0009): Telão e relatório agrupados em Potenciação, Radiciação, Proporção, Tales e Revisão Integrada.');
+
   console.log('\n=== TODAS AS MIGRATIONS E RPCS PASSARAM NO POSTGRES REAL (PGLITE) ===');
 }
 

@@ -1,4 +1,12 @@
-export type MissionModule = 'aula1' | 'aula2' | 'aula3' | 'turbo' | 'completa';
+export type MissionModule =
+  | 'aula1'
+  | 'aula2'
+  | 'aula3'
+  | 'turbo'
+  | 'completa'
+  | 'potenciacao'
+  | 'radiciacao'
+  | 'pot_rad';
 
 export type RoomSectorId =
   | 'cafeteria'
@@ -35,7 +43,8 @@ export type TaskKind =
   | 'panel_2x2'
   | 'tales_panel_2x2'
   | 'shadows_panel_2x2'
-  | 'medbay_scan';
+  | 'medbay_scan'
+  | 'quick_station';
 
 export type SabotageId = 'sabotage_cafeteria' | 'sabotage_eletrica';
 
@@ -47,6 +56,12 @@ export interface StepValidationResult {
   shortCircuitDetected?: boolean;
   crossProduct?: number;
   divisor?: number;
+  /** Pausa anti-chute (0007): tentativa recusada porque a pausa após erro ainda está ativa. */
+  locked?: boolean;
+  /** Fim da pausa anti-chute (epoch ms do servidor). */
+  lockedUntil?: number;
+  /** Duração da pausa aplicada por este erro (4s ou 6s). */
+  lockSeconds?: number;
 }
 
 export interface Panel2x2Spec {
@@ -115,6 +130,13 @@ export interface TaskDefinition {
   panelSpec?: Panel2x2Spec;
   talesDiagram?: TalesDiagramSpec;
   shadowsDiagram?: ShadowsDiagramSpec;
+  /** Estação de desafio rápido (0008): o servidor sorteia uma variante por aluno. */
+  quickStation?: {
+    topic: QuickMathTopic;
+    families: string[];
+    /** Como o aluno interage (exibido no cartão da estação). */
+    interaction: string;
+  };
   medbayScans?: Array<{
     id: string;
     title: string;
@@ -187,6 +209,60 @@ export interface PlayerSecret {
   lastSabotageAt: number | null;
   lastChatAt: number | null;
   fellowImpostorIds?: string[];
+  /** Só presente para o PRÓPRIO Impostor (0 ou 1). Nunca em Presence/Broadcast/Telão. */
+  killCharges?: number;
+  /** Só presente para o PRÓPRIO Impostor: sabotagem liberada por desafio acertado. */
+  sabotageUnlocked?: boolean;
+  /** Fim da pausa anti-chute após erro (epoch ms), do próprio jogador. */
+  answerLockedUntil?: number | null;
+  /** Erros seguidos (motor DEV; no servidor fica só em player_secrets). */
+  wrongStreak?: number;
+}
+
+export type QuickChallengePurpose = 'task' | 'kill_recharge' | 'sabotage_unlock';
+export type QuickMathTopic = 'potenciacao' | 'radiciacao' | 'proporcao' | 'tales';
+export type QuickChallengeFormat =
+  | 'pick_card'
+  | 'fill_number'
+  | 'eject_false'
+  | 'compare'
+  | 'match_pairs'
+  | 'square_side';
+
+/** Desafio rápido como o cliente recebe: SEM gabarito e SEM dica. */
+export interface QuickChallenge {
+  challengeId: string;
+  purpose: QuickChallengePurpose;
+  /** Estação associada (purpose 'task'). */
+  taskId?: string | null;
+  topic: QuickMathTopic;
+  format: QuickChallengeFormat;
+  prompt: {
+    text?: string;
+    options?: string[];
+    left?: string[];
+    right?: string[];
+    [key: string]: unknown;
+  };
+  expiresAt: number;
+}
+
+export interface QuickChallengeAnswerResult {
+  ok: boolean;
+  correct?: boolean;
+  purpose?: QuickChallengePurpose;
+  message?: string;
+  error?: string;
+  hint?: string;
+  lockSeconds?: number;
+  lockedUntil?: number;
+  locked?: boolean;
+  expired?: boolean;
+  killCharges?: number;
+  sabotageUnlocked?: boolean;
+  /** Estação de task concluída com este acerto. */
+  completed?: boolean;
+  taskId?: string | null;
 }
 
 export interface TaskAttemptLog {

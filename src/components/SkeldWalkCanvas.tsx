@@ -40,6 +40,8 @@ interface SkeldWalkCanvasProps {
   assignedTaskIds: string[];
   doneTaskIds: Set<string>;
   canEliminateNow: boolean;
+  /** Motivo curto quando a eliminação está travada (sem carga, recarga, imunidade). */
+  killBlockedReason?: string | null;
   reduceMotion: boolean;
   economyMode?: boolean;
   onAutoFallbackGraph?: (reason: string) => void;
@@ -64,6 +66,7 @@ export function SkeldWalkCanvas({
   assignedTaskIds,
   doneTaskIds,
   canEliminateNow,
+  killBlockedReason = null,
   reduceMotion,
   economyMode = false,
   onAutoFallbackGraph,
@@ -729,7 +732,7 @@ export function SkeldWalkCanvas({
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <button
             type="button"
-            className="btn btn-primary"
+            className={`btn btn-primary action-btn action-use ${nearbyAction ? 'is-ready' : ''}`}
             disabled={!nearbyAction}
             onClick={triggerInteract}
           >
@@ -746,7 +749,7 @@ export function SkeldWalkCanvas({
           {nearbyBody && (
             <button
               type="button"
-              className="btn btn-warning"
+              className="btn btn-warning action-btn action-report is-ready"
               onClick={() => onReportBody(nearbyBody.id)}
             >
               <Megaphone size={15} /> Reportar {nearbyBody.victimName} (R)
@@ -756,12 +759,16 @@ export function SkeldWalkCanvas({
           {isImpostor && activePlayer.status === 'alive' && (
             <button
               type="button"
-              className="btn btn-danger"
+              className={`btn btn-danger action-btn action-kill ${canEliminateNow && nearbyKillTarget ? 'is-ready' : ''}`}
               disabled={!canEliminateNow || !nearbyKillTarget}
               onClick={() => nearbyKillTarget && onEliminatePlayer(nearbyKillTarget.id)}
             >
               <Skull size={15} />{' '}
-              {nearbyKillTarget ? `Eliminar ${nearbyKillTarget.name} (Q)` : 'Sem alvo no alcance'}
+              {!canEliminateNow && killBlockedReason
+                ? killBlockedReason
+                : nearbyKillTarget
+                  ? `Eliminar ${nearbyKillTarget.name} (Q)`
+                  : 'Sem alvo no alcance'}
             </button>
           )}
 

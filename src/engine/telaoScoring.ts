@@ -1,4 +1,3 @@
-import { TASKS_CATALOG } from '../data/tasksCatalog';
 import {
   MatchPhase,
   MatchRoomState,
@@ -8,6 +7,7 @@ import {
   SabotageId,
 } from '../types/game';
 import { LocalHubState } from './localMatchEngine';
+import { UNIFIED_TOPIC_LABEL, UnifiedTopicKey, unifiedTopicForLog } from '../game/topics';
 
 export interface TelaoActiveSabotage {
   id: SabotageId;
@@ -40,6 +40,8 @@ export interface TelaoRoomCardData {
 
 export interface TelaoTopicStat {
   mathTopic: string;
+  /** Tema unificado (0009): potenciacao | radiciacao | proporcao | tales | integrada | outros. */
+  topicKey?: string;
   attempts: number;
   correct: number;
   accuracyPct: number;
@@ -182,10 +184,10 @@ export function buildLocalTelaoSnapshot(hub: LocalHubState, nowMs = Date.now()):
   });
 
   // Agregado por tópico sem nomes de alunos
-  const topicAgg = new Map<string, { attempts: number; correct: number }>();
+  const topicAgg = new Map<UnifiedTopicKey, { attempts: number; correct: number }>();
   for (const r of roomsList) {
     for (const log of r.attemptLogs) {
-      const topic = TASKS_CATALOG[log.taskId]?.mathTopic ?? log.mathTopic;
+      const topic = unifiedTopicForLog(log.taskId, log.mathTopic);
       const cur = topicAgg.get(topic) ?? { attempts: 0, correct: 0 };
       cur.attempts += 1;
       if (log.isCorrect) cur.correct += 1;
@@ -193,8 +195,9 @@ export function buildLocalTelaoSnapshot(hub: LocalHubState, nowMs = Date.now()):
     }
   }
 
-  const topics: TelaoTopicStat[] = [...topicAgg.entries()].map(([mathTopic, st]) => ({
-    mathTopic,
+  const topics: TelaoTopicStat[] = [...topicAgg.entries()].map(([key, st]) => ({
+    mathTopic: UNIFIED_TOPIC_LABEL[key],
+    topicKey: key,
     attempts: st.attempts,
     correct: st.correct,
     accuracyPct: st.attempts > 0 ? Math.round((st.correct / st.attempts) * 100) : 0,

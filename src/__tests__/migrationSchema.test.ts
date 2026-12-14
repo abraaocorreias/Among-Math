@@ -6,6 +6,10 @@ import seedPublicSql from '../../supabase/migrations/0002_seed_skeld_catalog.sql
 import authSnapSql from '../../supabase/migrations/0003_auth_and_snapshot_rpc.sql?raw';
 import rpcsSql from '../../supabase/migrations/0004_game_rpcs.sql?raw';
 import teacherTelaoSql from '../../supabase/migrations/0005_teacher_panel_and_telao.sql?raw';
+import stabilitySql from '../../supabase/migrations/0006_stability_hot_path.sql?raw';
+import impostorSql from '../../supabase/migrations/0007_impostor_charges_quick_challenges.sql?raw';
+import quickModulesSql from '../../supabase/migrations/0008_quick_modules_potenciacao_radiciacao.sql?raw';
+import unifiedTopicsSql from '../../supabase/migrations/0009_unified_topics_telao.sql?raw';
 import { SKELD_CORRIDORS } from '../data/skeldMap';
 import { SABOTAGES_CATALOG, TASKS_CATALOG } from '../data/tasksCatalog';
 
@@ -133,14 +137,20 @@ describe('Auditoria do Schema SQL, RLS e Gabaritos Fora do Repositório Público
   });
 
   it('nunca expõe ou referencia chave administrativa secreta nas migrações', () => {
-    const combined = `${schemaSql}\n${seedPublicSql}\n${authSnapSql}\n${rpcsSql}\n${teacherTelaoSql}`.toLowerCase();
+    const combined = [
+      schemaSql, seedPublicSql, authSnapSql, rpcsSql, teacherTelaoSql, stabilitySql, impostorSql, quickModulesSql, unifiedTopicsSql,
+    ].join('\n').toLowerCase();
+    // Migrações públicas nunca carregam linhas do banco de perguntas (gabaritos ficam no seed privado)
+    expect(`${impostorSql}\n${quickModulesSql}\n${unifiedTopicsSql}`).not.toMatch(/insert into public\.quick_question_bank/);
     const forbiddenRole = ['service', 'role'].join('_');
     expect(combined).not.toContain(forbiddenRole);
     expect(teacherTelaoSql).toContain('public.teacher_audit_logs');
     expect(teacherTelaoSql).toContain('public.get_telao_public_snapshot');
     expect(teacherTelaoSql).toContain('public.teacher_get_command_snapshot');
-    // Garante que catálogo público está íntegro com 11 tasks e 2 sabotagens
-    expect(Object.keys(TASKS_CATALOG)).toHaveLength(11);
+    // Catálogo público íntegro: 11 tasks originais + 11 estações rápidas (0008) e 2 sabotagens
+    const tasks = Object.values(TASKS_CATALOG);
+    expect(tasks.filter((t) => t.kind !== 'quick_station')).toHaveLength(11);
+    expect(tasks.filter((t) => t.kind === 'quick_station')).toHaveLength(11);
     expect(Object.keys(SABOTAGES_CATALOG)).toHaveLength(2);
   });
 });

@@ -27,6 +27,7 @@ import {
   TeacherCommandSnapshot,
   TeacherHubRoomCard,
   advanceRemoteMeetingToVoting,
+  answerQuickChallenge,
   attemptRemoteElimination,
   callRemoteMeeting,
   castRemoteVote,
@@ -53,6 +54,7 @@ import {
   teacherRoomControl,
   teacherSwapStudents,
   tickRemoteRoomPhase,
+  requestQuickChallenge,
   triggerRemoteSabotage,
   updateRemoteRoomConfig,
   validateRemoteTaskStep,
@@ -65,13 +67,16 @@ import {
   getTeacherAuthStatus,
   isSupabaseConfigured,
 } from './services/supabaseClient';
-import { ConnectionStatus, MatchRoomState, SabotageId } from './types/game';
+import { ConnectionStatus, MatchRoomState, QuickChallengePurpose, SabotageId } from './types/game';
+import { isAnswerLocked, wrongAnswerLockSeconds } from './engine/rules';
+import { TASKS_CATALOG } from './data/tasksCatalog';
 
 const STORAGE_KEY = 'skeld_proto_hub_v1';
 const REMOTE_ROOM_STORAGE_KEY = 'skeld_remote_room_id';
 
 type LocalEngineModule = typeof import('./engine/localMatchEngine');
 type LocalKeysModule = typeof import('./dev/localAnswerKeys');
+type LocalQuickModule = typeof import('./dev/localQuickQuestions');
 
 export function App() {
   const [reduceMotion, setReduceMotion] = useState<boolean>(() => {
@@ -133,7 +138,6 @@ export function App() {
   const [realtimeFallbackReason, setRealtimeFallbackReason] = useState<string | null>(null);
   const clockRef = useRef(new ClockSync());
   const lastMoveAtRef = useRef(0);
-  const latestSabotageGridRef = useRef<Record<string, unknown>>({});
   // Resiliência de sincronização (Etapa 4): snapshots em ordem, sem rajadas e com backoff
   const snapshotGateRef = useRef(createLatestOnlyGate());
   const snapshotFailuresRef = useRef(0);
@@ -143,6 +147,12 @@ export function App() {
   // Estado do protótipo local (carregado dinamicamente APENAS em import.meta.env.DEV)
   const [localEngine, setLocalEngine] = useState<LocalEngineModule | null>(null);
   const [localKeys, setLocalKeys] = useState<LocalKeysModule | null>(null);
+  const [localQuick, setLocalQuick] = useState<LocalQuickModule | null>(null);
+  // Desafios DEV emitidos (id -> pergunta) e perguntas já vistas por jogador
+  const localChallengesRef = useRef(
+    new Map<string, { question: import('./dev/localQuickQuestions').DevQuickQuestion; purpose: QuickChallengePurpose; taskId: string | null }>(),
+  );
+  const localSeenRef = useRef(new Map<string, Set<string>>());
   const [localHub, setLocalHub] = useState<import('./engine/localMatchEngine').LocalHubState | null>(null);
   const [localRoomId, setLocalRoomId] = useState<string | null>(null);
   const [activePlayerByRoom, setActivePlayerByRoom] = useState<Record<string, string>>({});
@@ -151,11 +161,16 @@ export function App() {
   useEffect(() => {
     if (isSupabaseConfigured || !import.meta.env.DEV) return;
     let cancelled = false;
-    Promise.all([import('./engine/localMatchEngine'), import('./dev/localAnswerKeys')]).then(
-      ([eng, keys]) => {
+    Promise.all([
+      import('./engine/localMatchEngine'),
+      import('./dev/localAnswerKeys'),
+      import('./dev/localQuickQuestions'),
+    ]).then(
+      ([eng, keys, quick]) => {
         if (cancelled) return;
         setLocalEngine(eng);
         setLocalKeys(keys);
+        setLocalQuick(quick);
         try {
           const raw = sessionStorage.getItem(STORAGE_KEY);
           if (raw) {
@@ -1210,15 +1225,30 @@ export function App() {
                 }
                 return res;
               }
-              if (!import.meta.env.DEV || !localKeys) {
+              if (!import.meta.env.DEV || !localKeys || !localEngine) {
                 return { ok: false, message: 'Validador local indisponível.' };
               }
-              return localKeys.validateLocalTaskStep(taskId, step, payload);
+              // Espelho DEV da pausa anti-chute do servidor (0007)
+              const mySecret = currentRoom.secrets[_pid];
+              const nowMs = Date.now();
+              if (isAnswerLocked(mySecret, nowMs)) {
+                return {
+                  ok: false,
+                  locked: true,
+                  lockedUntil: mySecret?.answerLockedUntil ?? nowMs,
+                  message: 'Respire e releia a dica: o painel libera em instantes.',
+                };
+              }
+              const localRes = localKeys.validateLocalTaskStep(taskId, step, payload);
+              if (!localRes.ok && localRes.errorCategory) {
+                const lockSeconds = wrongAnswerLockSeconds(mySecret?.wrongStreak ?? 0);
+                const locked = localEngine.applyQuickChallengeResultLocal(currentRoom, _pid, 'task', false, nowMs);
+                if (locked.ok && locked.state) updateLocalRoom(currentRoom.roomId, () => locked.state!);
+                return { ...localRes, lockSeconds, lockedUntil: nowMs + lockSeconds * 1000 };
+              }
+              return localRes;
             }}
             onValidateSabotageStep={async (sabotageId, mode, step, payload) => {
-              if (mode === 'trigger' && step === 'panel_setup') {
-                latestSabotageGridRef.current = payload;
-              }
               if (isSupabaseConfigured) {
                 if (mode === 'trigger') {
                   if (step === 'panel_setup' || step === 'triage_submit') {
@@ -1275,13 +1305,8 @@ export function App() {
             }}
             onTriggerSabotage={async (impId, sabId: SabotageId, payload) => {
               if (isSupabaseConfigured) {
-                const finalPayload =
-                  sabId === 'sabotage_eletrica' ? latestSabotageGridRef.current : payload;
-                const res = await triggerRemoteSabotage(
-                  currentRoom.roomId,
-                  sabId,
-                  finalPayload,
-                );
+                // 0007: sabotagem é liberada por desafio rápido; o payload não carrega mais grade
+                const res = await triggerRemoteSabotage(currentRoom.roomId, sabId, payload);
                 if (res.ok) await refreshRemoteRoom(currentRoom.roomId);
                 return res;
               }
@@ -1369,6 +1394,98 @@ export function App() {
                   localEngine.resetRoomToLobby(r),
                 );
               }
+            }}
+            onRequestQuickChallenge={async (pid, purpose, taskId) => {
+              if (isSupabaseConfigured) {
+                return requestQuickChallenge(currentRoom.roomId, purpose, taskId);
+              }
+              if (!import.meta.env.DEV || !localQuick) return { ok: false, error: 'Motor indisponível.' };
+              const me = currentRoom.players.find((p) => p.id === pid);
+              const sec = currentRoom.secrets[pid];
+              const nowMs = Date.now();
+              if (currentRoom.phase !== 'playing' || !me || !sec) return { ok: false, error: 'Desafios só durante a exploração.' };
+              if (isAnswerLocked(sec, nowMs)) {
+                return { ok: false, error: 'Releia a dica: o próximo desafio libera em instantes.', locked: true, lockedUntil: sec.answerLockedUntil ?? nowMs };
+              }
+              let families: string[] | undefined;
+              if (purpose === 'task') {
+                const task = taskId ? TASKS_CATALOG[taskId] : undefined;
+                if (!task?.quickStation) return { ok: false, error: 'Esta estação não usa desafio rápido.' };
+                if (me.sectorId !== task.sectorId) return { ok: false, error: 'Você precisa estar no setor da tarefa.' };
+                families = task.quickStation.families;
+              } else if (sec.role !== 'impostor' || me.status !== 'alive') {
+                return { ok: false, error: 'Ação indisponível.' };
+              } else if (purpose === 'kill_recharge' && (sec.killCharges ?? 1) >= 1) {
+                return { ok: false, error: 'Sua eliminação já está carregada.' };
+              } else if (purpose === 'sabotage_unlock' && sec.sabotageUnlocked) {
+                return { ok: false, error: 'Sabotagem já liberada.' };
+              }
+              const seen = localSeenRef.current.get(pid) ?? new Set<string>();
+              const drawn = localQuick.drawDevQuickChallenge({
+                purpose,
+                missionModule: currentRoom.config.missionModule,
+                families,
+                taskId,
+                excludeIds: seen,
+              });
+              if (!drawn) return { ok: false, error: 'Banco de desafios DEV vazio para esta estação.' };
+              seen.add(drawn.question.id);
+              localSeenRef.current.set(pid, seen);
+              localChallengesRef.current.set(drawn.challenge.challengeId, { question: drawn.question, purpose, taskId });
+              return { ok: true, challenge: drawn.challenge };
+            }}
+            onAnswerQuickChallenge={async (pid, challengeId, ans, ctx) => {
+              if (isSupabaseConfigured) {
+                const res = await answerQuickChallenge(challengeId, ans);
+                if (res.ok && res.correct) await refreshRemoteRoom(currentRoom.roomId);
+                return res;
+              }
+              if (!import.meta.env.DEV || !localEngine || !localQuick) return { ok: false, error: 'Motor indisponível.' };
+              const issued = localChallengesRef.current.get(challengeId);
+              if (!issued) return { ok: false, expired: true, error: 'Desafio expirou. Peça um novo.' };
+              localChallengesRef.current.delete(challengeId);
+              const q = issued.question;
+              const correct = localQuick.checkQuickAnswer(q.format, q.answer, ans);
+              const prevStreak = currentRoom.secrets[pid]?.wrongStreak ?? 0;
+              const applied = localEngine.applyQuickChallengeResultLocal(currentRoom, pid, ctx.purpose, correct);
+              if (!applied.ok || !applied.state) return { ok: false, error: applied.error };
+              let next = applied.state;
+              let completed = false;
+              if (correct && ctx.purpose === 'task' && ctx.taskId) {
+                // completeTask já registra a tentativa certa (1 log por resposta, como no servidor)
+                const done = localEngine.completeTask(next, pid, ctx.taskId);
+                if (done.ok && done.state) {
+                  next = done.state;
+                  completed = true;
+                }
+              }
+              if (ctx.taskId && !completed) {
+                next = localEngine.recordTaskAttempt(next, {
+                  playerId: pid,
+                  taskId: ctx.taskId,
+                  isCorrect: correct,
+                  errorCategory: correct ? undefined : 'conceito',
+                });
+              }
+              updateLocalRoom(currentRoom.roomId, () => next);
+              const nextSecret = next.secrets[pid];
+              return {
+                ok: true,
+                correct,
+                purpose: ctx.purpose,
+                completed,
+                message: !correct
+                  ? 'Quase! Leia a dica e tente um novo desafio.'
+                  : ctx.purpose === 'kill_recharge'
+                    ? 'Carga de eliminação recarregada!'
+                    : ctx.purpose === 'sabotage_unlock'
+                      ? 'Sabotagem liberada!'
+                      : 'Estação concluída! Seu crédito entrou na barra da tripulação.',
+                hint: correct ? undefined : q.hint,
+                lockSeconds: correct ? undefined : wrongAnswerLockSeconds(prevStreak),
+                killCharges: nextSecret?.role === 'impostor' ? nextSecret.killCharges : undefined,
+                sabotageUnlocked: nextSecret?.role === 'impostor' ? nextSecret.sabotageUnlocked : undefined,
+              };
             }}
           />
         )}

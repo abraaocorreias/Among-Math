@@ -25,6 +25,15 @@ import { rankTelaoRooms, TelaoPublicSnapshot, TelaoRoomCardData } from '../engin
 import { soundEngine } from '../services/soundEngine';
 import { ConnectionStatus, MatchPhase } from '../types/game';
 
+const TOPIC_GLYPH: Record<string, string> = {
+  potenciacao: 'aⁿ',
+  radiciacao: '√',
+  proporcao: 'a:b',
+  tales: '∥',
+  integrada: '★',
+  outros: '∑',
+};
+
 interface TelaoViewProps {
   snapshot: TelaoPublicSnapshot | null;
   connStatus: ConnectionStatus;
@@ -509,39 +518,34 @@ export function TelaoView({
 
         <section className="card" aria-label="Cantinho Pedagógico">
           <h2 style={{ margin: '0 0 10px', fontSize: '1.1rem', display: 'flex', alignItems: 'center', gap: 8 }}>
-            <BookOpen size={18} color="#A3FF4F" /> Cantinho Pedagógico (Desempenho Agregado da Turma)
+            <BookOpen size={18} color="#A3FF4F" /> Cantinho Pedagógico · Acerto da turma por tema
           </h2>
           {(snapshot?.topics ?? []).length === 0 ? (
             <p className="muted-text" style={{ margin: 0 }}>
-              Assim que os grupos calibrarem o Painel 2×2, a acurácia por tópico aparecerá aqui (sem expor nomes).
+              Assim que as equipes começarem as tasks, a acurácia por tema aparecerá aqui (sem expor nomes).
             </p>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {(snapshot?.topics ?? []).map((t) => (
-                <div key={t.mathTopic}>
-                  <div className="row" style={{ justifyContent: 'space-between', fontSize: '0.92rem' }}>
-                    <strong>{t.mathTopic}</strong>
-                    <span style={{ fontVariantNumeric: 'tabular-nums' }}>
-                      {t.accuracyPct}% ({t.correct}/{t.attempts})
-                    </span>
-                  </div>
-                  <div className="telao-meter-track" style={{ height: 12, marginTop: 4 }}>
-                    <div
-                      className="telao-meter-fill"
-                      style={{
-                        width: `${t.accuracyPct}%`,
-                        background:
-                          t.accuracyPct >= 75
-                            ? '#A3FF4F'
-                            : t.accuracyPct >= 50
-                              ? '#FFD43B'
-                              : '#FF4D6D',
-                      }}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
+            <ul className="topic-meter-list">
+              {(snapshot?.topics ?? []).map((t) => {
+                const tone = t.accuracyPct >= 75 ? 'good' : t.accuracyPct >= 50 ? 'mid' : 'low';
+                return (
+                  <li key={t.topicKey ?? t.mathTopic} className={`topic-meter topic-${t.topicKey ?? 'outros'}`}>
+                    <div className="topic-meter-head">
+                      <span className="topic-glyph" aria-hidden="true">
+                        {TOPIC_GLYPH[t.topicKey ?? 'outros'] ?? '∑'}
+                      </span>
+                      <strong>{t.mathTopic}</strong>
+                      <span className="topic-meter-value tabular">
+                        {t.accuracyPct}% <small>({t.correct}/{t.attempts})</small>
+                      </span>
+                    </div>
+                    <div className="telao-meter-track topic-meter-track">
+                      <div className={`telao-meter-fill topic-fill-${tone}`} style={{ width: `${t.accuracyPct}%` }} />
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
           )}
         </section>
       </div>

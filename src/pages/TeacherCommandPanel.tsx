@@ -29,7 +29,7 @@ import {
 import { AstronautAvatar } from '../components/AstronautAvatar';
 import { FreeTierUsageCard } from '../components/FreeTierUsageCard';
 import { SUIT_COLORS } from '../data/suitColors';
-import { MODULE_METADATA, TASKS_CATALOG } from '../data/tasksCatalog';
+import { MODULE_METADATA } from '../data/tasksCatalog';
 import { getAllowedImpostorCounts, MIN_PLAYERS_HARD } from '../engine/rules';
 import { buildGradebookCsv } from '../engine/telaoScoring';
 import {
@@ -40,6 +40,7 @@ import {
   fetchTeacherRoomReport,
 } from '../services/remoteMatchService';
 import { MatchRoomState, RoomConfig } from '../types/game';
+import { UNIFIED_TOPIC_LABEL, unifiedTopicForLog } from '../game/topics';
 
 export interface TeacherCommandPanelProps {
   isRemoteMode: boolean;
@@ -126,7 +127,7 @@ function buildLocalReportFromRoom(room: MatchRoomState): TeacherRoomReport {
     totalAttempts += 1;
     if (log.isCorrect) totalCorrect += 1;
     if (log.shortCircuitDetected) shortCircuits += 1;
-    const topic = TASKS_CATALOG[log.taskId]?.mathTopic ?? log.mathTopic;
+    const topic = UNIFIED_TOPIC_LABEL[unifiedTopicForLog(log.taskId, log.mathTopic)];
     const current = topicsMap.get(topic) ?? {
       mathTopic: topic,
       attempts: 0,

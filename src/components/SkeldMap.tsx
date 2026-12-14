@@ -22,6 +22,10 @@ interface SkeldMapProps {
   pendingTaskSectors: Set<RoomSectorId>;
   tasksInSectorMap: Record<RoomSectorId, TaskDefinition[]>;
   onMoveToSector: (sectorId: RoomSectorId) => void;
+  /** Setor da próxima task sugerida (farol pulsante). */
+  nextTaskSectorId?: RoomSectorId | null;
+  /** Próximo corredor no caminho mais curto até ela. */
+  nextStepSectorId?: RoomSectorId | null;
 }
 
 export function SkeldMap({
@@ -30,6 +34,8 @@ export function SkeldMap({
   bodies,
   activeSabotage,
   pendingTaskSectors,
+  nextTaskSectorId = null,
+  nextStepSectorId = null,
   onMoveToSector,
 }: SkeldMapProps) {
   return (
@@ -163,6 +169,21 @@ export function SkeldMap({
                 stroke={stroke}
                 strokeWidth={isCurrent || isSabotaged ? 4 : 2.5}
               />
+              {nextTaskSectorId === sector.id && !isCurrent && (
+                <rect
+                  className="neon-pulse"
+                  x={sector.x - 5}
+                  y={sector.y - 5}
+                  width={sector.width + 10}
+                  height={sector.height + 10}
+                  rx="18"
+                  fill="none"
+                  stroke="#22FF88"
+                  strokeWidth={4}
+                  strokeDasharray="10 6"
+                  aria-label="Próxima task"
+                />
+              )}
               <rect
                 x={sector.x + 2}
                 y={sector.y + 2}
@@ -266,7 +287,8 @@ export function SkeldMap({
               <button
                 key={neighborId}
                 type="button"
-                className={`btn btn-sm ${hasSabotage ? 'btn-danger neon-pulse' : ''}`}
+                className={`btn btn-sm ${hasSabotage ? 'btn-danger neon-pulse' : neighborId === nextStepSectorId ? 'btn-success' : ''}`}
+                aria-label={neighborId === nextStepSectorId ? `${meta.name} (rota para a próxima task)` : undefined}
                 onClick={() => onMoveToSector(neighborId)}
               >
                 {hasSabotage ? (

@@ -67,8 +67,9 @@ describe('Segurança do Bundle, ClockSync e Protocolo Etapa 3', () => {
 
     // Canal de posição por setor no Realtime e bundle público para SQL Editor
     expect(schemaSqlRaw).toContain(':sector:(cafeteria|armazem');
-    expect(sqlBundleRaw).toContain('SEÇÃO 1/6');
-    expect(sqlBundleRaw).toContain('SEÇÃO 6/6: 0006_stability_hot_path.sql');
+    expect(sqlBundleRaw).toContain('SEÇÃO 1/9');
+    expect(sqlBundleRaw).toContain('SEÇÃO 8/9: 0008_quick_modules_potenciacao_radiciacao.sql');
+    expect(sqlBundleRaw).toContain('SEÇÃO 9/9: 0009_unified_topics_telao.sql');
     expect(sqlBundleRaw.toLowerCase()).not.toContain(forbiddenRole);
   });
 

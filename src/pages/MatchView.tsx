@@ -7,6 +7,7 @@ import {
   Eye,
   Grid,
   Megaphone,
+  Navigation,
   RotateCcw,
   Skull,
   WifiOff,
@@ -16,6 +17,11 @@ import {
 import { AstronautAvatar } from '../components/AstronautAvatar';
 import { MatchSummaryModal } from '../components/MatchSummaryModal';
 import { MeetingModal } from '../components/MeetingModal';
+import {
+  QuickAnswer,
+  QuickChallengeModal,
+  QuickChallengeRequestResult,
+} from '../components/QuickChallengeModal';
 import { RoleRevealModal } from '../components/RoleRevealModal';
 import { SkeldMap } from '../components/SkeldMap';
 import { SkeldWalkCanvas } from '../components/SkeldWalkCanvas';
@@ -28,11 +34,15 @@ import {
   SABOTAGES_CATALOG,
   TASKS_CATALOG,
 } from '../data/tasksCatalog';
+import { pickNextTask } from '../game/nextTask';
+import { RECHARGE_PROMPT_TEXT } from '../engine/rules';
 import { soundEngine } from '../services/soundEngine';
 import {
   ConnectionStatus,
   ErrorCategory,
   MatchRoomState,
+  QuickChallengeAnswerResult,
+  QuickChallengePurpose,
   RoomSectorId,
   SabotageId,
   StepValidationResult,
@@ -107,6 +117,25 @@ interface MatchViewProps {
   onFinalizeVoting: () => Promise<void> | void;
   onResumeAfterEjection: () => Promise<void> | void;
   onResetToLobby: () => Promise<void> | void;
+  /** Desafio rápido (estação, recarga de eliminação, liberação de sabotagem). */
+  onRequestQuickChallenge: (
+    playerId: string,
+    purpose: QuickChallengePurpose,
+    taskId: string | null,
+  ) => Promise<QuickChallengeRequestResult>;
+  onAnswerQuickChallenge: (
+    playerId: string,
+    challengeId: string,
+    answer: QuickAnswer,
+    context: { purpose: QuickChallengePurpose; taskId: string | null },
+  ) => Promise<QuickChallengeAnswerResult>;
+}
+
+interface QuickSession {
+  purpose: QuickChallengePurpose;
+  taskId: string | null;
+  title: string;
+  subtitle?: string;
 }
 
 export function MatchView({
@@ -139,10 +168,12 @@ export function MatchView({
   onFinalizeVoting,
   onResumeAfterEjection,
   onResetToLobby,
+  onRequestQuickChallenge,
+  onAnswerQuickChallenge,
 }: MatchViewProps) {
   const [openTask, setOpenTask] = useState<TaskDefinition | null>(null);
   const [openDisarmSabotage, setOpenDisarmSabotage] = useState(false);
-  const [openImpostorSabotage, setOpenImpostorSabotage] = useState<SabotageId | null>(null);
+  const [quickSession, setQuickSession] = useState<QuickSession | null>(null);
   const [holdPeekRole, setHoldPeekRole] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState(() => getServerNowMs());
@@ -267,6 +298,29 @@ export function MatchView({
           ),
         )
       : 0;
+
+  // Regra do Impostor (0007): 1ª eliminação livre; depois, 1 desafio acertado por carga
+  const killCharges = secret?.killCharges ?? 1;
+  const needsKillRecharge = isImpostor && killCharges < 1;
+  const sabotageUnlocked = Boolean(secret?.sabotageUnlocked);
+
+  const nextTask =
+    !isEjected && room.phase === 'playing'
+      ? pickNextTask(assignedTasks, doneSet, activePlayer.sectorId)
+      : null;
+
+  function openTaskOrStation(t: TaskDefinition) {
+    if (t.kind === 'quick_station') {
+      setQuickSession({
+        purpose: 'task',
+        taskId: t.id,
+        title: t.title,
+        subtitle: t.instructions,
+      });
+    } else {
+      setOpenTask(t);
+    }
+  }
 
   const sabotageRemaining =
     room.activeSabotage && !room.activeSabotage.resolved
@@ -425,6 +479,34 @@ export function MatchView({
         moduleLabel={MODULE_METADATA[room.config.missionModule].label}
       />
 
+      {room.phase === 'playing' && !isEjected && assignedTasks.length > 0 && (
+        <div className="next-task-chip" role="status" aria-live="polite">
+          <Navigation size={18} aria-hidden="true" />
+          {nextTask ? (
+            <span>
+              {isImpostor ? 'Disfarce — próxima: ' : 'Próxima task: '}
+              <strong>{nextTask.task.title}</strong>{' '}
+              {nextTask.distance === 0 ? (
+                <>· aqui em {SKELD_SECTORS[nextTask.task.sectorId].shortName}!</>
+              ) : (
+                <>
+                  · {SKELD_SECTORS[nextTask.task.sectorId].shortName} ({nextTask.distance}{' '}
+                  {nextTask.distance === 1 ? 'corredor' : 'corredores'}
+                  {nextTask.nextStepSectorId ? `, siga por ${SKELD_SECTORS[nextTask.nextStepSectorId].shortName}` : ''})
+                </>
+              )}
+            </span>
+          ) : (
+            <span>
+              <strong>Todas as suas tasks estão feitas!</strong> Ajude a vigiar a nave.
+            </span>
+          )}
+          <span className="personal-progress tabular">
+            Suas tasks: {doneSet.size}/{assignedTasks.length}
+          </span>
+        </div>
+      )}
+
       {room.activeSabotage && !room.activeSabotage.resolved && (
         <div className="alert-banner danger neon-pulse" style={{ alignItems: 'center' }}>
           <img
@@ -498,14 +580,23 @@ export function MatchView({
             activeSabotage={room.activeSabotage}
             assignedTaskIds={room.assignedTaskIds}
             doneTaskIds={doneSet}
-            canEliminateNow={immunityRemaining === 0 && killCooldownRemaining === 0}
+            canEliminateNow={immunityRemaining === 0 && killCooldownRemaining === 0 && !needsKillRecharge}
+            killBlockedReason={
+              needsKillRecharge
+                ? 'Sem carga — recarregue'
+                : immunityRemaining > 0
+                  ? `Imunidade (${immunityRemaining}s)`
+                  : killCooldownRemaining > 0
+                    ? `Recarga (${killCooldownRemaining}s)`
+                    : null
+            }
             reduceMotion={reduceMotion}
             economyMode={economyMode}
             onAutoFallbackGraph={handleAutoFallbackGraph}
             onMoveToSector={(sec) => runWithFeedback(() => onMoveToSector(activePlayer.id, sec))}
             onOpenTask={(tid) => {
               const t = TASKS_CATALOG[tid];
-              if (t) setOpenTask(t);
+              if (t) openTaskOrStation(t);
             }}
             onOpenSabotageDisarm={() => setOpenDisarmSabotage(true)}
             onCallEmergency={() => {
@@ -531,6 +622,8 @@ export function MatchView({
             activeSabotage={room.activeSabotage}
             pendingTaskSectors={pendingTaskSectors}
             tasksInSectorMap={tasksInSectorMap}
+            nextTaskSectorId={nextTask?.task.sectorId ?? null}
+            nextStepSectorId={nextTask?.nextStepSectorId ?? null}
             onMoveToSector={(sec) =>
               void runWithFeedback(() => onMoveToSector(activePlayer.id, sec))
             }
@@ -552,16 +645,14 @@ export function MatchView({
               </h2>
             </div>
 
-            <p style={{ margin: '0 0 12px', fontSize: '0.86rem', color: '#A5B4D4' }}>
-              {SKELD_SECTORS[activePlayer.sectorId].description}
-            </p>
+            <p className="sector-desc">{SKELD_SECTORS[activePlayer.sectorId].description}</p>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 12 }}>
-              <strong style={{ fontSize: '0.88rem' }}>
-                Tarefas neste setor {isImpostor ? '(Modo Disfarce)' : ''}:
+            <div className="sector-stack sector-tasks">
+              <strong className="sector-label">
+                {isImpostor ? 'Tarefas neste setor (Modo Disfarce):' : 'Tarefas neste setor:'}
               </strong>
               {sectorTasks.length === 0 ? (
-                <div style={{ fontSize: '0.85rem', color: '#A5B4D4' }}>
+                <div className="sector-empty">
                   Nenhuma tarefa atribuída neste setor para este módulo.
                 </div>
               ) : (
@@ -572,16 +663,15 @@ export function MatchView({
                       key={t.id}
                       type="button"
                       disabled={isEjected || done}
-                      className={`btn ${done ? 'btn-success' : 'btn-primary'}`}
-                      style={{ justifyContent: 'space-between' }}
-                      onClick={() => setOpenTask(t)}
+                      className={`btn task-row-btn ${done ? 'btn-success' : 'btn-primary action-btn action-use'} ${!done && nextTask?.task.id === t.id ? 'is-next' : ''}`}
+                      onClick={() => openTaskOrStation(t)}
                     >
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, textAlign: 'left' }}>
-                        {done ? <CheckCircle2 size={16} /> : <Wrench size={16} />}
+                      <span className="task-row-title">
+                        {done ? <CheckCircle2 size={16} /> : t.kind === 'quick_station' ? <Zap size={16} /> : <Wrench size={16} />}
                         {t.title}
                       </span>
-                      <span className="tabular" style={{ fontSize: '0.78rem' }}>
-                        {done ? 'Concluída' : `Nível ${t.difficulty}`}
+                      <span className="task-row-meta tabular">
+                        {done ? 'Concluída' : t.kind === 'quick_station' ? 'Relâmpago' : `Nível ${t.difficulty}`}
                       </span>
                     </button>
                   );
@@ -589,11 +679,11 @@ export function MatchView({
               )}
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div className="sector-stack">
               {isAlive && sectorBodies.length > 0 && (
                 <button
                   type="button"
-                  className="btn btn-warning"
+                  className="btn btn-warning action-btn action-report is-ready"
                   onClick={() => {
                     soundEngine.playBodyReported();
                     void runWithFeedback(() =>
@@ -626,28 +716,40 @@ export function MatchView({
             </div>
 
             {isImpostor && isAlive && (
-              <div
-                style={{
-                  marginTop: 14,
-                  paddingTop: 12,
-                  borderTop: '2px solid #2A3B66',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 8,
-                }}
-              >
-                <strong style={{ fontSize: '0.88rem', color: '#FF8098' }}>
-                  Ações Secretas de Impostor
-                </strong>
+              <div className="impostor-actions">
+                <strong className="impostor-actions-title">Ações Secretas de Impostor</strong>
 
                 {immunityRemaining > 0 && (
-                  <div className="tabular" style={{ fontSize: '0.82rem', color: '#FFD60A' }}>
+                  <div className="impostor-immunity tabular">
                     Imunidade inicial da rodada: {immunityRemaining}s
                   </div>
                 )}
 
+                <div className="charge-pips" aria-label={`Cargas de eliminação: ${killCharges} de 1`}>
+                  Carga de eliminação:
+                  <span className={`charge-pip ${killCharges >= 1 ? 'full' : ''}`} />
+                  {killCharges >= 1 ? 'pronta' : 'vazia'}
+                </div>
+
+                {needsKillRecharge && (
+                  <button
+                    type="button"
+                    className="btn btn-warning action-btn action-recharge recharge-btn is-ready"
+                    onClick={() =>
+                      setQuickSession({
+                        purpose: 'kill_recharge',
+                        taskId: null,
+                        title: 'Recarregar Eliminação',
+                        subtitle: `${RECHARGE_PROMPT_TEXT}.`,
+                      })
+                    }
+                  >
+                    <Zap size={16} /> {RECHARGE_PROMPT_TEXT}
+                  </button>
+                )}
+
                 {killTargets.length === 0 ? (
-                  <div style={{ fontSize: '0.84rem', color: '#A5B4D4' }}>
+                  <div className="sector-empty">
                     Nenhum tripulante vivo neste setor para eliminar.
                   </div>
                 ) : (
@@ -655,39 +757,63 @@ export function MatchView({
                     <button
                       key={target.id}
                       type="button"
-                      className="btn btn-danger btn-sm"
-                      disabled={immunityRemaining > 0 || killCooldownRemaining > 0}
+                      className={`btn btn-danger btn-sm action-btn action-kill ${immunityRemaining > 0 || killCooldownRemaining > 0 || needsKillRecharge ? '' : 'is-ready'}`}
+                      disabled={immunityRemaining > 0 || killCooldownRemaining > 0 || needsKillRecharge}
                       onClick={() => {
-                        soundEngine.playElimination();
-                        setEliminationCue(`Eliminação executada em ${target.name}!`);
-                        window.setTimeout(() => setEliminationCue(null), 1800);
-                        void runWithFeedback(() => onEliminate(activePlayer.id, target.id));
+                        void (async () => {
+                          const res = await runWithFeedback(() => onEliminate(activePlayer.id, target.id));
+                          if (res.ok) {
+                            soundEngine.playElimination();
+                            setEliminationCue(`Eliminação executada em ${target.name}!`);
+                            window.setTimeout(() => setEliminationCue(null), 1800);
+                          }
+                        })();
                       }}
                     >
                       <Skull size={14} />
-                      {killCooldownRemaining > 0
-                        ? `Recarga (${killCooldownRemaining}s)`
-                        : `Eliminar ${target.name}`}
+                      {needsKillRecharge
+                        ? 'Sem carga (recarregue)'
+                        : killCooldownRemaining > 0
+                          ? `Recarga (${killCooldownRemaining}s)`
+                          : `Eliminar ${target.name}`}
                     </button>
                   ))
                 )}
 
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
-                  {(Object.keys(SABOTAGES_CATALOG) as SabotageId[]).map((sabId) => (
-                    <button
-                      key={sabId}
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={Boolean(room.activeSabotage && !room.activeSabotage.resolved)}
-                      onClick={() => setOpenImpostorSabotage(sabId)}
-                    >
-                      <Zap size={13} color="#FF7A00" /> Sabotar:{' '}
-                      {SABOTAGES_CATALOG[sabId].sectorId === 'cafeteria'
-                        ? 'Cafeteria'
-                        : 'Elétrica'}
-                    </button>
-                  ))}
-                </div>
+                {!sabotageUnlocked ? (
+                  <button
+                    type="button"
+                    className="btn btn-sm action-btn action-sabotage recharge-btn"
+                    disabled={Boolean(room.activeSabotage && !room.activeSabotage.resolved)}
+                    onClick={() =>
+                      setQuickSession({
+                        purpose: 'sabotage_unlock',
+                        taskId: null,
+                        title: 'Liberar Sabotagem',
+                        subtitle: 'Sabotar exige domínio do conteúdo: acerte 1 desafio rápido.',
+                      })
+                    }
+                  >
+                    <Zap size={13} color="#FF7A00" /> Liberar sabotagem (1 desafio rápido)
+                  </button>
+                ) : (
+                  <div className="sabotage-row">
+                    {(Object.keys(SABOTAGES_CATALOG) as SabotageId[]).map((sabId) => (
+                      <button
+                        key={sabId}
+                        type="button"
+                        className="btn btn-sm btn-danger action-btn action-sabotage is-ready"
+                        disabled={Boolean(room.activeSabotage && !room.activeSabotage.resolved)}
+                        onClick={() =>
+                          void runWithFeedback(() => onTriggerSabotage(activePlayer.id, sabId, {}))
+                        }
+                      >
+                        <Zap size={13} /> Sabotar:{' '}
+                        {SABOTAGES_CATALOG[sabId].sectorId === 'cafeteria' ? 'Cafeteria' : 'Elétrica'}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </section>
@@ -749,6 +875,7 @@ export function MatchView({
         <TaskModal
           task={openTask}
           role={role}
+          getNowMs={getServerNowMs}
           onValidateTaskStep={(taskId, step, payload) =>
             onValidateTaskStep(activePlayer.id, taskId, step, payload)
           }
@@ -784,27 +911,29 @@ export function MatchView({
         />
       )}
 
-      {openImpostorSabotage && (
-        <TaskModal
-          sabotage={SABOTAGES_CATALOG[openImpostorSabotage]}
-          role={role}
-          isImpostorSabotageTrigger
-          onValidateTaskStep={(taskId, step, payload) =>
-            onValidateTaskStep(activePlayer.id, taskId, step, payload)
+      {quickSession && (
+        <QuickChallengeModal
+          key={`${quickSession.purpose}:${quickSession.taskId ?? ''}`}
+          purpose={quickSession.purpose}
+          title={quickSession.title}
+          subtitle={quickSession.subtitle}
+          getNowMs={getServerNowMs}
+          request={() =>
+            onRequestQuickChallenge(activePlayer.id, quickSession.purpose, quickSession.taskId)
           }
-          onValidateSabotageStep={onValidateSabotageStep}
-          onAttemptError={() => {}}
-          onComplete={(finalPayload) => {
-            void runWithFeedback(() =>
-              onTriggerSabotage(
-                activePlayer.id,
-                openImpostorSabotage,
-                finalPayload ?? {},
-              ),
-            );
-            setOpenImpostorSabotage(null);
+          answer={(challengeId, ans) =>
+            onAnswerQuickChallenge(activePlayer.id, challengeId, ans, {
+              purpose: quickSession.purpose,
+              taskId: quickSession.taskId,
+            })
+          }
+          onWrong={() => soundEngine.playTaskFail()}
+          onSuccess={() => {
+            soundEngine.playTaskSuccess();
+            setActionError(null);
+            setQuickSession(null);
           }}
-          onClose={() => setOpenImpostorSabotage(null)}
+          onClose={() => setQuickSession(null)}
         />
       )}
 
