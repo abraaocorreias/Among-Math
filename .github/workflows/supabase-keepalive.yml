@@ -2,25 +2,81 @@ name: Supabase Keep-Alive (evitar pausa de 7 dias)
 
 on:
   schedule:
-    # A cada 3 dias às 09:00 UTC (06:00 Maceió)
-    - cron: '0 9 */3 * *'
+    # Duas agendas em minutos "quebrados" (o GitHub atrasa/descarta mais os crons das :00).
+    # Seg/Qua/Sex 11:17 UTC (08:17 Maceió) + Dom/Ter/Qui 22:43 UTC: no máximo ~2 dias sem ping,
+    # e mesmo que 2 execuções seguidas sejam descartadas o intervalo fica bem abaixo de 7 dias.
+    - cron: '17 11 * * 1,3,5'
+    - cron: '43 22 * * 0,2,4'
   workflow_dispatch:
 
+permissions:
+  contents: read
+  actions: write # permite reativar o próprio workflow (o GitHub desliga crons após 60 dias sem commits)
+
+concurrency:
+  group: supabase-keepalive
+  cancel-in-progress: false
+
 jobs:
-  ping-healthcheck:
+  ping:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - name: Consultar tabela public.healthcheck via PostgREST (apenas chave anon)
+      - name: Conferir secrets (falha visível se ausentes)
         env:
           SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY || secrets.SUPABASE_ANON_KEY }}
         run: |
           if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
-            echo "Secrets SUPABASE_URL / SUPABASE_ANON_KEY ainda não configurados."
-            exit 0
+            echo "::error::Secrets VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY ausentes. Configure em Settings > Secrets and variables > Actions."
+            exit 1
           fi
-          curl -fsS -H "apikey: $SUPABASE_ANON_KEY" \
+
+      - name: Auth (GoTrue) respondendo
+        env:
+          SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY || secrets.SUPABASE_ANON_KEY }}
+        run: |
+          curl -fsS --retry 4 --retry-all-errors --retry-delay 15 --max-time 30 \
+               -H "apikey: $SUPABASE_ANON_KEY" \
+               "$SUPABASE_URL/auth/v1/health" -o /dev/null
+          echo "Auth OK"
+
+      - name: Escrita real no Postgres via RPC keepalive_ping (chave anon)
+        env:
+          SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY || secrets.SUPABASE_ANON_KEY }}
+        run: |
+          RESP=$(curl -fsS --retry 4 --retry-all-errors --retry-delay 15 --max-time 30 \
+               -X POST \
+               -H "apikey: $SUPABASE_ANON_KEY" \
+               -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
+               -H "Content-Type: application/json" \
+               -d '{}' \
+               "$SUPABASE_URL/rest/v1/rpc/keepalive_ping")
+          echo "$RESP"
+          echo "$RESP" | grep -q '"ok"[[:space:]]*:[[:space:]]*true' || {
+            echo "::error::keepalive_ping não confirmou a escrita. Rode a migration 0006 no SQL Editor."
+            exit 1
+          }
+
+      - name: Leitura REST da tabela healthcheck
+        env:
+          SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY || secrets.SUPABASE_ANON_KEY }}
+        run: |
+          curl -fsS --retry 4 --retry-all-errors --retry-delay 15 --max-time 30 \
+               -H "apikey: $SUPABASE_ANON_KEY" \
                -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
                "$SUPABASE_URL/rest/v1/healthcheck?select=id,updated_at&id=eq.1"
           echo ""
           echo "Keep-alive concluído com sucesso."
+
+      - name: Manter este workflow agendado ativo
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X PUT "repos/${{ github.repository }}/actions/workflows/supabase-keepalive.yml/enable" \
+            && echo "Workflow reconfirmado como ativo." \
+            || echo "::warning::Não foi possível reconfirmar o workflow (sem efeito no ping)."

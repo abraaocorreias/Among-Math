@@ -1,6 +1,6 @@
 /**
  * Gera os dois bundles prontos para copiar e colar no SQL Editor do Supabase:
- * 1. supabase/bundle_for_sql_editor.sql (público: 0001..0004 concatenadas + queries de verificação)
+ * 1. supabase/bundle_for_sql_editor.sql (público: 0001..0006 concatenadas + queries de verificação)
  * 2. supabase/seed_private/bundle_private.sql (gitignored: gabaritos reais idempotentes + contagem)
  */
 import fs from 'node:fs';
@@ -21,6 +21,7 @@ export function buildSqlBundles() {
   const m3 = read('supabase/migrations/0003_auth_and_snapshot_rpc.sql');
   const m4 = read('supabase/migrations/0004_game_rpcs.sql');
   const m5 = read('supabase/migrations/0005_teacher_panel_and_telao.sql');
+  const m6 = read('supabase/migrations/0006_stability_hot_path.sql');
 
   const publicBundle = `-- ============================================================================
 -- BUNDLE ÚNICO PARA O SQL EDITOR DO SUPABASE (PÚBLICO / SEM GABARITOS)
@@ -28,20 +29,23 @@ export function buildSqlBundles() {
 -- Execute este arquivo ANTES de colar supabase/seed_private/bundle_private.sql.
 -- ============================================================================
 
--- >>> SEÇÃO 1/5: 0001_schema_and_rls.sql <<<
+-- >>> SEÇÃO 1/6: 0001_schema_and_rls.sql <<<
 ${m1}
 
--- >>> SEÇÃO 2/5: 0002_seed_skeld_catalog.sql <<<
+-- >>> SEÇÃO 2/6: 0002_seed_skeld_catalog.sql <<<
 ${m2}
 
--- >>> SEÇÃO 3/5: 0003_auth_and_snapshot_rpc.sql <<<
+-- >>> SEÇÃO 3/6: 0003_auth_and_snapshot_rpc.sql <<<
 ${m3}
 
--- >>> SEÇÃO 4/5: 0004_game_rpcs.sql <<<
+-- >>> SEÇÃO 4/6: 0004_game_rpcs.sql <<<
 ${m4}
 
--- >>> SEÇÃO 5/5: 0005_teacher_panel_and_telao.sql <<<
+-- >>> SEÇÃO 5/6: 0005_teacher_panel_and_telao.sql <<<
 ${m5}
+
+-- >>> SEÇÃO 6/6: 0006_stability_hot_path.sql <<<
+${m6}
 
 -- ============================================================================
 -- VERIFICAÇÃO FINAL AUTOMÁTICA (confira os resultados na aba Results)

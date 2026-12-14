@@ -157,7 +157,8 @@ async function main() {
   await db.exec(readSql('supabase/migrations/0003_auth_and_snapshot_rpc.sql'));
   await db.exec(readSql('supabase/migrations/0004_game_rpcs.sql'));
   await db.exec(readSql('supabase/migrations/0005_teacher_panel_and_telao.sql'));
-  console.log('[PASSOU] Migrations 0001–0005 + seed falso aplicadas sem erros SQL.');
+  await db.exec(readSql('supabase/migrations/0006_stability_hot_path.sql'));
+  console.log('[PASSOU] Migrations 0001–0006 + seed falso aplicadas sem erros SQL.');
 
   // 3. Professor autorizado cria sala; aluno anônimo E usuário não-anônimo fora da allowlist são bloqueados
   await expectError(
@@ -543,9 +544,21 @@ async function main() {
   await runAs(db, 'authenticated', STUDENT_IDS[crewmateIndices[1]], () =>
     db.query(`select public.call_meeting($1, 'emergency_button', null, 'meet-2')`, [roomId]),
   );
-  await runAs(db, 'authenticated', TEACHER_ID, () =>
-    db.query(`select public.advance_meeting_to_voting($1)`, [roomId]),
+  // 0006: tick sem transição vencida é no-op (não trava a sala); com prazo vencido avança a fase
+  const tickNoop = await runAs(db, 'authenticated', STUDENT_IDS[crewmateIndices[1]], async () => {
+    const r = await db.query(`select public.tick_room_phase($1) as res`, [roomId]);
+    return r.rows[0].res;
+  });
+  assert.equal(tickNoop.changed, false, 'tick sem prazo vencido deve ser no-op');
+  await db.query(
+    `update public.meetings set discussion_ends_at = now() - interval '1 second' where room_id = $1 and closed = false`,
+    [roomId],
   );
+  await runAs(db, 'authenticated', STUDENT_IDS[crewmateIndices[1]], () =>
+    db.query(`select public.tick_room_phase($1)`, [roomId]),
+  );
+  const phaseAfterTick = await db.query(`select phase from public.rooms where id = $1`, [roomId]);
+  assert.equal(phaseAfterTick.rows[0].phase, 'meeting_voting', 'tick com prazo vencido deve abrir a votação');
   const secondImpId = playerIds[impostorIndices[1]];
   for (const idx of crewmateIndices.slice(1)) {
     await runAs(db, 'authenticated', STUDENT_IDS[idx], () =>
@@ -709,6 +722,38 @@ async function main() {
   assert.ok(cmdAfter.auditLogs.length >= 4, 'teacher_audit_logs deve registrar ações do professor');
 
   console.log('[PASSOU] Painel de Comando (0005), Telão sem spoilers e auditoria docente.');
+
+  // 14. Estabilidade 0006: hot path sem trava da sala + keep-alive com escrita
+  const defs = await db.query(
+    `select p.proname, pg_get_functiondef(p.oid) as def
+     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname = 'public' and p.proname in ('move_sector', 'validate_task_step', 'tick_room_phase')`,
+  );
+  const roomLockRx = /from public\.rooms where id = p_room_id for update/g;
+  const lockCount = Object.fromEntries(
+    defs.rows.map((row) => [row.proname, (row.def.match(roomLockRx) ?? []).length]),
+  );
+  assert.equal(lockCount.move_sector, 0, 'move_sector não pode travar a sala');
+  assert.equal(lockCount.validate_task_step, 1, 'validate_task_step só trava a sala na conclusão');
+  assert.equal(lockCount.tick_room_phase, 1, 'tick_room_phase só trava após pré-checagem');
+
+  await db.query(`update public.healthcheck set updated_at = now() - interval '10 minutes' where id = 1`);
+  const ping1 = await runAs(db, 'anon', null, async () => {
+    const r = await db.query(`select public.keepalive_ping() as res`);
+    return r.rows[0].res;
+  });
+  const ping2 = await runAs(db, 'anon', null, async () => {
+    const r = await db.query(`select public.keepalive_ping() as res`);
+    return r.rows[0].res;
+  });
+  assert.equal(ping1.ok, true, 'keepalive_ping deve funcionar com a chave anon');
+  assert.ok(Date.now() - new Date(ping1.updatedAt).getTime() < 60_000, 'keepalive_ping deve gravar now()');
+  assert.equal(ping2.updatedAt, ping1.updatedAt, 'keepalive_ping deve ter throttle de 1 minuto');
+  await expectError(
+    runAs(db, 'anon', null, () => db.query(`update public.healthcheck set updated_at = now() where id = 1`)),
+    'anon não pode escrever diretamente em healthcheck',
+  );
+  console.log('[PASSOU] Estabilidade 0006: hot path sem trava da sala, tick no-op barato e keep-alive com escrita.');
   console.log('\n=== TODAS AS MIGRATIONS E RPCS PASSARAM NO POSTGRES REAL (PGLITE) ===');
 }
 

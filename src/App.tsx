@@ -1,3 +1,10 @@
+import {
+  CoalescedRunner,
+  computeBackoffMs,
+  createCoalescedRunner,
+  createLatestOnlyGate,
+  tickIntervalMs,
+} from './services/syncResilience';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Accessibility, Activity, Lock, Monitor, RefreshCw, RotateCcw, SlidersHorizontal, Volume2, VolumeX, Wifi, WifiOff } from 'lucide-react';
 import { TeacherAuthModal } from './components/TeacherAuthModal';
@@ -127,6 +134,11 @@ export function App() {
   const clockRef = useRef(new ClockSync());
   const lastMoveAtRef = useRef(0);
   const latestSabotageGridRef = useRef<Record<string, unknown>>({});
+  // Resiliência de sincronização (Etapa 4): snapshots em ordem, sem rajadas e com backoff
+  const snapshotGateRef = useRef(createLatestOnlyGate());
+  const snapshotFailuresRef = useRef(0);
+  const remoteRefreshRunnerRef = useRef<CoalescedRunner | null>(null);
+  const remoteOnlineIdsRef = useRef<string[]>([]);
 
   // Estado do protótipo local (carregado dinamicamente APENAS em import.meta.env.DEV)
   const [localEngine, setLocalEngine] = useState<LocalEngineModule | null>(null);
@@ -262,7 +274,23 @@ export function App() {
 
   const refreshRemoteRoom = useCallback(async (targetRoomId: string) => {
     if (!isSupabaseConfigured) return;
-    const snap = await fetchRoomSnapshot(targetRoomId);
+    const ticket = snapshotGateRef.current.begin();
+    let snap: Awaited<ReturnType<typeof fetchRoomSnapshot>>;
+    try {
+      snap = await fetchRoomSnapshot(targetRoomId);
+    } catch {
+      // Falha de rede/servidor (Wi-Fi oscilando, 522): mantém a tela atual e tenta de novo
+      // com backoff. NUNCA expulsa o aluno da sala por erro transitório.
+      snapshotFailuresRef.current += 1;
+      setConnStatus(navigator.onLine ? 'reconnecting' : 'offline');
+      remoteRefreshRunnerRef.current?.retryAfter(computeBackoffMs(snapshotFailuresRef.current - 1));
+      return;
+    }
+    if (!snapshotGateRef.current.tryApply(ticket)) return; // resposta antiga: já há uma mais nova
+    if (snapshotFailuresRef.current > 0) {
+      snapshotFailuresRef.current = 0;
+      if (navigator.onLine) setConnStatus('online');
+    }
     if (!snap.ok) {
       setRemoteRoomId(null);
       setRemoteRoomState(null);
@@ -305,10 +333,17 @@ export function App() {
     } catch {
       // ignora
     }
-    void refreshRemoteRoom(remoteRoomId);
+    const roomIdForRunner = remoteRoomId;
+    const runner = createCoalescedRunner(() => refreshRemoteRoom(roomIdForRunner), {
+      debounceMs: 250,
+      jitterMs: 600,
+    });
+    remoteRefreshRunnerRef.current = runner;
+    runner.request(true);
     const unsub = subscribePrivateRoomChannel(remoteRoomId, remoteMyPlayerId, {
       onStatusChange: setConnStatus,
       onOnlinePlayerIdsChange: (onlineIds) => {
+        remoteOnlineIdsRef.current = onlineIds;
         const onlineSet = new Set(onlineIds);
         setRemoteRoomState((prev) =>
           prev
@@ -346,13 +381,16 @@ export function App() {
             : prev,
         );
       },
-      onChatBroadcast: () => void refreshRemoteRoom(remoteRoomId),
-      onCriticalChange: () => void refreshRemoteRoom(remoteRoomId),
+      // Rajadas (12 alunos concluindo tasks, chat, retomada de aba) viram 1 snapshot por cliente
+      onChatBroadcast: () => runner.request(),
+      onCriticalChange: () => runner.request(),
       onPressureFallback: (reason) => setRealtimeFallbackReason(reason),
     });
 
     return () => {
       unsub();
+      runner.dispose();
+      if (remoteRefreshRunnerRef.current === runner) remoteRefreshRunnerRef.current = null;
     };
   }, [remoteRoomId, remoteMyPlayerId, remotePendingJoin, refreshRemoteRoom]);
 
@@ -369,15 +407,27 @@ export function App() {
       (remotePhase === 'playing' && hasActiveRemoteSabotage);
     if (!needsTick) return;
 
-    const intervalMs = 15_000 + Math.floor(Math.random() * 5_000);
+    // Só o líder (menor playerId online) chama a cada 15–20s; os demais a cada 90–120s
+    // como rede de segurança. Com 12 alunos, ~4× menos chamadas de tick por sala.
+    // A liderança é reavaliada a cada verificação (Presence pode mudar sem reiniciar o timer).
+    let lastTickAt = Date.now();
     const timer = window.setInterval(() => {
-      void tickRemoteRoomPhase(remoteRoomId);
-    }, intervalMs);
+      const dueMs = tickIntervalMs(remoteMyPlayerId, remoteOnlineIdsRef.current, () => 0.5);
+      if (Date.now() - lastTickAt < dueMs) return;
+      lastTickAt = Date.now();
+      void tickRemoteRoomPhase(remoteRoomId).catch(() => undefined);
+    }, 2_500 + Math.floor(Math.random() * 1_000));
 
     return () => {
       window.clearInterval(timer);
     };
-  }, [remoteRoomId, remotePendingJoin, remotePhase, hasActiveRemoteSabotage]);
+  }, [
+    remoteRoomId,
+    remotePendingJoin,
+    remotePhase,
+    hasActiveRemoteSabotage,
+    remoteMyPlayerId,
+  ]);
 
   const getServerNowMs = useCallback(() => clockRef.current.now(), []);
 
