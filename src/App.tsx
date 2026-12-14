@@ -1315,15 +1315,18 @@ export function App() {
               if (res.ok && res.state) updateLocalRoom(currentRoom.roomId, () => res.state!);
               return { ok: res.ok, error: res.error };
             }}
-            onResolveSabotage={async (pid) => {
+            onResolveSabotage={async (pid, panel, payload) => {
               if (isSupabaseConfigured) {
-                await refreshRemoteRoom(currentRoom.roomId);
-                return { ok: true };
+                const res = await resolveRemoteSabotageStep(currentRoom.roomId, `reflex_${panel}`, payload);
+                if (res.ok) await refreshRemoteRoom(currentRoom.roomId);
+                return res.ok
+                  ? { ok: true, message: res.message, completed: res.completed }
+                  : { ok: false, error: res.message ?? 'Reparo não aceito.' };
               }
               if (!import.meta.env.DEV || !localEngine) return { ok: false, error: 'Motor indisponível.' };
-              const res = localEngine.resolveSabotage(currentRoom, pid);
+              const res = localEngine.resolveSabotage(currentRoom, pid, panel, payload);
               if (res.ok && res.state) updateLocalRoom(currentRoom.roomId, () => res.state!);
-              return { ok: res.ok, error: res.error };
+              return { ok: res.ok, error: res.error, message: res.message, completed: res.completed };
             }}
             onStartMeeting={async (callerId, reason, bodyId) => {
               if (isSupabaseConfigured) {

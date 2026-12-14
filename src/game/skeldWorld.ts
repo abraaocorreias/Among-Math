@@ -297,29 +297,57 @@ export function getSpawnPointForSector(
   return { x: s.cx, y: s.cy };
 }
 
+/**
+ * Posição do corpo no mapa: vários corpos no mesmo setor ficam espalhados
+ * (slots ímpares do anel de spawn) em vez de empilhados no mesmo ponto.
+ */
+export function getBodyPoint(body: BodyAlert, bodies: BodyAlert[]): { x: number; y: number } {
+  const sameSector = bodies.filter((b) => b.sectorId === body.sectorId);
+  const idx = Math.max(0, sameSector.findIndex((b) => b.id === body.id));
+  return getSpawnPointForSector(body.sectorId, 1 + idx * 3);
+}
+
+/** Onde fica o painel de emergência de um setor: ponto andável, longe das tasks. */
+export function getEmergencyPanelPoint(sectorId: RoomSectorId): { x: number; y: number } {
+  const s = WORLD_SECTORS[sectorId];
+  const candidates = [
+    { x: s.cx, y: s.y + 44 },
+    { x: s.x + 44, y: s.cy },
+    { x: s.x + s.width - 44, y: s.cy },
+    { x: s.cx, y: s.y + s.height - 44 },
+    { x: s.cx, y: s.cy },
+  ];
+  const farFromTasks = (p: { x: number; y: number }) =>
+    WORLD_TASK_ZONES.every((z) => z.sectorId !== sectorId || Math.hypot(z.x - p.x, z.y - p.y) >= 56);
+  return (
+    candidates.find((p) => isPointWalkable(p.x, p.y, false) && farFromTasks(p)) ??
+    candidates.find((p) => isPointWalkable(p.x, p.y, false)) ??
+    { x: s.cx, y: s.cy }
+  );
+}
+
 export function findNearbyInteractable(params: {
   x: number;
   y: number;
   sectorId: RoomSectorId;
   assignedTaskIds: string[];
   doneTaskIds: Set<string>;
-  activeSabotageSectorId?: RoomSectorId | null;
+  /** Setores com painel de emergência AINDA não reparado (Modo Emergência). */
+  emergencySectorIds?: RoomSectorId[];
   canCallEmergency: boolean;
 }): WorldInteractable | null {
-  const { x, y, sectorId, assignedTaskIds, doneTaskIds, activeSabotageSectorId, canCallEmergency } =
-    params;
+  const { x, y, sectorId, assignedTaskIds, doneTaskIds, emergencySectorIds, canCallEmergency } = params;
 
-  if (activeSabotageSectorId === sectorId) {
-    const sec = WORLD_SECTORS[sectorId];
-    const dist = Math.hypot(x - sec.cx, y - sec.cy);
-    if (dist <= INTERACT_RANGE + 20) {
+  if (emergencySectorIds?.includes(sectorId)) {
+    const p = getEmergencyPanelPoint(sectorId);
+    if (Math.hypot(x - p.x, y - p.y) <= INTERACT_RANGE + 20) {
       return {
         id: 'sabotage_panel',
         kind: 'sabotage_panel',
         sectorId,
-        label: 'Desarmar Sabotagem!',
-        x: sec.cx,
-        y: sec.cy,
+        label: 'Reparo de emergência!',
+        x: p.x,
+        y: p.y,
       };
     }
   }

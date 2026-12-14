@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Compass, Map as MapIcon, Megaphone, Skull, Sparkles, Wrench } from 'lucide-react';
-import { GAME_ASSETS } from '../data/assets';
+import { GAME_ASSETS, MapPropName } from '../data/assets';
 import { SKELD_SECTORS, areSectorsAdjacent } from '../data/skeldMap';
 import { getSuitColor } from '../data/suitColors';
 import {
@@ -10,9 +10,7 @@ import {
 } from '../game/positionSync';
 import {
   PLAYER_RADIUS,
-  WALKABLE_RECTS,
   WORLD_HEIGHT,
-  WORLD_OBSTACLES,
   WORLD_SECTORS,
   WORLD_TASK_ZONES,
   WORLD_WIDTH,
@@ -21,6 +19,8 @@ import {
   findNearbyInteractable,
   findNearbyKillTarget,
   getSectorAtPoint,
+  getBodyPoint,
+  getEmergencyPanelPoint,
   getSpawnPointForSector,
   moveWithCollision,
 } from '../game/skeldWorld';
@@ -28,6 +28,21 @@ import { subscribeSectorPositionChannel } from '../services/realtimeAdapter';
 import { soundEngine } from '../services/soundEngine';
 import { BodyAlert, PlayerPublic, RoomSectorId, SabotageState } from '../types/game';
 import { VirtualJoystick } from './VirtualJoystick';
+import { MapArtImages, paintShipMap } from '../game/mapArt';
+import { loadImage, preloadImages, readyImage } from '../game/imageCache';
+import {
+  BODY_SPRITE_H,
+  BODY_SPRITE_W,
+  MARKER_SIZE,
+  getAvatarSprite,
+  getBodySpriteFor,
+  getEmergencyButtonMarker,
+  getGhostSprite,
+  getRepairPanelMarker,
+  getTaskMarker,
+  getWalkFrame,
+} from '../game/sprites';
+import { getEmergencyPanels } from '../game/emergency';
 
 interface SkeldWalkCanvasProps {
   roomId: string;
@@ -104,8 +119,40 @@ export function SkeldWalkCanvas({
   const sectorChannelRef = useRef<ReturnType<typeof subscribeSectorPositionChannel> | null>(null);
   const avatarImagesRef = useRef<Map<string, HTMLImageElement>>(new Map());
   const hullImgRef = useRef<HTMLImageElement | null>(null);
+  const nearbyBodyIdRef = useRef<string | null>(null);
+  const mapImagesRef = useRef<MapArtImages | undefined>(undefined);
+  const [minimapUrl, setMinimapUrl] = useState<string | null>(null);
 
   const isGhost = activePlayer.status !== 'alive';
+
+  // Pacote de pisos e objetos: carrega 1 vez e repinta a planta estática quando chegar
+  useEffect(() => {
+    const sectorIds = Object.keys(WORLD_SECTORS) as RoomSectorId[];
+    const propNames: MapPropName[] = [
+      'antena-parabolica', 'caixote', 'mesa-redonda', 'nave-auxiliar', 'pilha-caixotes',
+      'reator-nucleo', 'turbina', 'scanner-chao', 'terminal-task', 'botao-reuniao', 'painel-reparo',
+    ];
+    const srcs = [...sectorIds.map((id) => GAME_ASSETS.floor(id)), ...propNames.map((n) => GAME_ASSETS.prop(n))];
+    let cancelled = false;
+    preloadImages(srcs, () => {
+      if (cancelled) return;
+      const floors: MapArtImages['floors'] = {};
+      for (const id of sectorIds) {
+        const img = readyImage(GAME_ASSETS.floor(id));
+        if (img) floors[id] = img;
+      }
+      const props: MapArtImages['props'] = {};
+      for (const n of propNames) {
+        const img = readyImage(GAME_ASSETS.prop(n));
+        if (img) props[n] = img;
+      }
+      mapImagesRef.current = { floors, props };
+      offscreenRef.current = null; // repinta com o pacote
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Carrega sprites de avatares e casco para desenho suave no Canvas
   useEffect(() => {
@@ -117,6 +164,9 @@ export function SkeldWalkCanvas({
     };
 
     for (const p of players) {
+      loadImage(GAME_ASSETS.walkForSuit(p.suitColorId));
+      loadImage(GAME_ASSETS.ghostForSuit(p.suitColorId));
+      loadImage(GAME_ASSETS.downForSuit(p.suitColorId));
       if (!avatarImagesRef.current.has(p.suitColorId)) {
         const img = new Image();
         img.src = GAME_ASSETS.avatarForSuit(p.suitColorId);
@@ -228,6 +278,11 @@ export function SkeldWalkCanvas({
     let lastBroadcastAt = 0;
     let wasMovingLastBroadcast = false;
     let frameCounter = 0;
+    // Modo leve automático: se o Chromebook ficar abaixo de ~40 fps por 2 s seguidos,
+    // o desenho cai para ~30 fps (a física e o envio de posição continuam iguais).
+    let lowPower = economyMode;
+    let slowSeconds = 0;
+    let lastRenderAt = 0;
     let fpsEpoch = performance.now();
 
     function ensureOffscreenMap(): HTMLCanvasElement {
@@ -237,64 +292,15 @@ export function SkeldWalkCanvas({
       off.height = WORLD_HEIGHT;
       const octx = off.getContext('2d')!;
 
-      // Fundo espacial
-      octx.fillStyle = '#060A16';
-      octx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+      // Arte procedural (setores temáticos, paredes, portas e objetos) — pintada uma vez
+      paintShipMap(octx, hullImgRef.current, mapImagesRef.current);
 
-      // Grade tática
-      octx.strokeStyle = 'rgba(28, 43, 82, 0.45)';
-      octx.lineWidth = 1;
-      for (let gx = 0; gx <= WORLD_WIDTH; gx += 40) {
-        octx.beginPath();
-        octx.moveTo(gx, 0);
-        octx.lineTo(gx, WORLD_HEIGHT);
-        octx.stroke();
-      }
-      for (let gy = 0; gy <= WORLD_HEIGHT; gy += 40) {
-        octx.beginPath();
-        octx.moveTo(0, gy);
-        octx.lineTo(WORLD_WIDTH, gy);
-        octx.stroke();
-      }
-
-      if (hullImgRef.current) {
-        octx.globalAlpha = 0.24;
-        octx.drawImage(hullImgRef.current, 0, 0, WORLD_WIDTH, WORLD_HEIGHT);
-        octx.globalAlpha = 1;
-      }
-
-      // Piso navegável (corredores e setores) com borda externa
-      octx.fillStyle = '#2A3F73';
-      for (const r of WALKABLE_RECTS) {
-        octx.fillRect(r.x - 6, r.y - 6, r.width + 12, r.height + 12);
-      }
-      octx.fillStyle = '#141D36';
-      for (const r of WALKABLE_RECTS) {
-        octx.fillRect(r.x, r.y, r.width, r.height);
-      }
-
-      // Pisos e rótulos dos 9 setores
-      for (const s of Object.values(WORLD_SECTORS)) {
-        octx.strokeStyle = 'rgba(0, 229, 255, 0.32)';
-        octx.lineWidth = 2;
-        octx.strokeRect(s.x, s.y, s.width, s.height);
-
-        octx.fillStyle = 'rgba(0, 229, 255, 0.14)';
-        octx.fillRect(s.x, s.y, s.width, 30);
-
-        octx.fillStyle = '#E2E8F0';
-        octx.font = '700 15px system-ui, sans-serif';
-        octx.fillText(s.shortName.toUpperCase(), s.x + 10, s.y + 20);
-      }
-
-      // Obstáculos sólidos (mesas/núcleos)
-      for (const obs of WORLD_OBSTACLES) {
-        octx.fillStyle = '#1E2C52';
-        octx.strokeStyle = '#4765AD';
-        octx.lineWidth = 2;
-        octx.fillRect(obs.x, obs.y, obs.width, obs.height);
-        octx.strokeRect(obs.x, obs.y, obs.width, obs.height);
-      }
+      // Miniatura para o minimapa (gerada junto, 1 vez; JPEG pequeno ≈ 15 KB)
+      const thumb = document.createElement('canvas');
+      thumb.width = 320;
+      thumb.height = 192;
+      thumb.getContext('2d')?.drawImage(off, 0, 0, 320, 192);
+      setMinimapUrl(thumb.toDataURL('image/jpeg', 0.72));
 
       offscreenRef.current = off;
       return off;
@@ -406,8 +412,9 @@ export function SkeldWalkCanvas({
           sectorId: committedSectorRef.current,
           assignedTaskIds,
           doneTaskIds,
-          activeSabotageSectorId:
-            activeSabotage && !activeSabotage.resolved ? activeSabotage.sectorId : null,
+          emergencySectorIds: getEmergencyPanels(activeSabotage)
+            .filter((p) => !p.done)
+            .map((p) => p.sectorId),
           canCallEmergency:
             activePlayer.status === 'alive' && activePlayer.emergencyCallsUsed < 1,
         });
@@ -415,10 +422,9 @@ export function SkeldWalkCanvas({
 
         const bodyHit =
           activePlayer.status === 'alive'
-            ? findNearbyBody(posRef.current.x, posRef.current.y, bodies, (b) =>
-                getSpawnPointForSector(b.sectorId, 1),
-              )
+            ? findNearbyBody(posRef.current.x, posRef.current.y, bodies, (b) => getBodyPoint(b, bodies))
             : null;
+        nearbyBodyIdRef.current = bodyHit?.id ?? null;
         setNearbyBody(bodyHit);
 
         const killHit =
@@ -441,7 +447,10 @@ export function SkeldWalkCanvas({
 
       // 5. Renderização no Canvas 2D com câmera centrada
       const canvas = canvasRef.current;
-      if (canvas) {
+      const minFrameMs = lowPower ? 32 : 0;
+      const shouldRender = !document.hidden && now - lastRenderAt >= minFrameMs;
+      if (canvas && shouldRender) {
+        lastRenderAt = now;
         const ctx = canvas.getContext('2d');
         if (ctx) {
           const viewW = canvas.width;
@@ -461,55 +470,75 @@ export function SkeldWalkCanvas({
             if (z.kind === 'task' && z.taskId) {
               if (!assignedTaskIds.includes(z.taskId)) continue;
               const isDone = doneTaskIds.has(z.taskId);
-              ctx.beginPath();
-              ctx.arc(z.x, z.y, isDone ? 12 : 16, 0, Math.PI * 2);
-              ctx.fillStyle = isDone ? 'rgba(34, 255, 136, 0.25)' : 'rgba(255, 214, 10, 0.3)';
-              ctx.fill();
-              ctx.lineWidth = 2.5;
-              ctx.strokeStyle = isDone ? '#22FF88' : '#FFD60A';
-              ctx.stroke();
-
-              ctx.fillStyle = isDone ? '#22FF88' : '#FFD60A';
-              ctx.font = '700 11px system-ui, sans-serif';
-              ctx.textAlign = 'center';
-              ctx.fillText(isDone ? '✓' : 'TASK', z.x, z.y + 4);
+              if (!isDone) {
+                // Anel de chão pulsante só para tasks pendentes (1 arco por task)
+                const pulse = reduceMotion ? 0.6 : 0.45 + Math.sin(now / 300 + z.x) * 0.25;
+                ctx.beginPath();
+                ctx.ellipse(z.x, z.y + 16, 24, 9, 0, 0, Math.PI * 2);
+                ctx.strokeStyle = `rgba(255, 214, 10, ${pulse.toFixed(2)})`;
+                ctx.lineWidth = 3;
+                ctx.stroke();
+              }
+              ctx.drawImage(getTaskMarker(isDone ? 'done' : 'todo'), z.x - MARKER_SIZE / 2, z.y - 34);
             } else if (z.kind === 'emergency_button') {
-              ctx.beginPath();
-              ctx.arc(z.x, z.y, 18, 0, Math.PI * 2);
-              ctx.fillStyle = 'rgba(255, 46, 84, 0.3)';
-              ctx.fill();
-              ctx.strokeStyle = '#FF2E54';
-              ctx.lineWidth = 2.5;
-              ctx.stroke();
-              ctx.fillStyle = '#FFFFFF';
+              ctx.drawImage(getEmergencyButtonMarker(), z.x - MARKER_SIZE / 2, z.y - 30);
+              ctx.fillStyle = '#FFB4C0';
               ctx.font = '800 10px system-ui, sans-serif';
               ctx.textAlign = 'center';
-              ctx.fillText('BOTÃO', z.x, z.y + 4);
+              ctx.fillText('REUNIÃO', z.x, z.y + 28);
             }
           }
 
-          // Sabotagem ativa
-          if (activeSabotage && !activeSabotage.resolved) {
-            const sec = WORLD_SECTORS[activeSabotage.sectorId];
-            const pulseAlpha = reduceMotion ? 0.22 : 0.14 + Math.abs(Math.sin(now / 260)) * 0.22;
-            ctx.fillStyle = `rgba(255, 46, 84, ${pulseAlpha.toFixed(2)})`;
-            ctx.fillRect(sec.x, sec.y, sec.width, sec.height);
+          // Modo Emergência: setores com painel pendente piscam e o painel aparece no chão
+          const emergencyPanels = getEmergencyPanels(activeSabotage);
+          for (const panel of emergencyPanels) {
+            const sec = WORLD_SECTORS[panel.sectorId];
+            const pp = getEmergencyPanelPoint(panel.sectorId);
+            if (!panel.done) {
+              const pulseAlpha = reduceMotion ? 0.2 : 0.12 + Math.abs(Math.sin(now / 260)) * 0.2;
+              ctx.fillStyle = `rgba(255, 46, 84, ${pulseAlpha.toFixed(2)})`;
+              ctx.beginPath();
+              ctx.roundRect(sec.x, sec.y, sec.width, sec.height, 12);
+              ctx.fill();
+            }
+            ctx.drawImage(getRepairPanelMarker(panel.done), pp.x - MARKER_SIZE / 2, pp.y - 34);
+            ctx.font = '900 11px system-ui, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillStyle = panel.done ? '#22FF88' : '#FFFFFF';
+            ctx.fillText(panel.done ? 'REPARADO' : `REPARO ${panel.panel === 'a' ? '1' : '2'}!`, pp.x, pp.y + 30);
           }
 
-          // Corpos caídos no setor
+          const inView = (x: number, y: number, pad = 70) =>
+            x > camX - pad && x < camX + viewW + pad && y > camY - pad && y < camY + viewH + pad;
+
+          // Corpos caídos: sprite próprio na cor do traje + anel pulsante de "reportar"
           for (const body of bodies) {
-            const bp = getSpawnPointForSector(body.sectorId, 1);
+            const bp = getBodyPoint(body, bodies);
+            if (!inView(bp.x, bp.y)) continue;
+            const isNear = nearbyBodyIdRef.current === body.id;
+            const pulse = reduceMotion ? 0.5 : 0.5 + Math.sin(now / 240) * 0.5;
             ctx.beginPath();
-            ctx.ellipse(bp.x, bp.y + 10, 18, 9, 0, 0, Math.PI * 2);
-            ctx.fillStyle = '#FF2E54';
-            ctx.fill();
-            ctx.strokeStyle = '#FFFFFF';
-            ctx.lineWidth = 2;
+            ctx.arc(bp.x, bp.y + 4, 30 + pulse * 6, 0, Math.PI * 2);
+            ctx.strokeStyle = isNear ? '#FFD60A' : 'rgba(255, 46, 84, 0.85)';
+            ctx.lineWidth = isNear ? 4 : 3;
+            ctx.setLineDash([7, 5]);
             ctx.stroke();
-            ctx.fillStyle = '#FFD60A';
-            ctx.font = '700 12px system-ui, sans-serif';
+            ctx.setLineDash([]);
+            ctx.drawImage(
+              getBodySpriteFor(body.victimSuitColorId, getSuitColor(body.victimSuitColorId).hex),
+              bp.x - BODY_SPRITE_W / 2,
+              bp.y - BODY_SPRITE_H / 2,
+            );
+            const tag = isNear ? `R · Reportar ${body.victimName}` : `Corpo: ${body.victimName}`;
+            ctx.font = '800 12px system-ui, sans-serif';
             ctx.textAlign = 'center';
-            ctx.fillText(`CORPO: ${body.victimName}`, bp.x, bp.y - 12);
+            const tw = ctx.measureText(tag).width + 16;
+            ctx.fillStyle = isNear ? '#FFD60A' : 'rgba(10, 15, 34, 0.85)';
+            ctx.beginPath();
+            ctx.rect(bp.x - tw / 2, bp.y - 50, tw, 20);
+            ctx.fill();
+            ctx.fillStyle = isNear ? '#0A0F22' : '#FFB4C0';
+            ctx.fillText(tag, bp.x, bp.y - 36);
           }
 
           // Desenha jogadores (outros + jogador ativo)
@@ -543,6 +572,8 @@ export function SkeldWalkCanvas({
               }
             }
 
+            if (!inView(px, py)) return;
+
             const bobY = reduceMotion
               ? 0
               : p.status !== 'alive'
@@ -568,9 +599,14 @@ export function SkeldWalkCanvas({
             ctx.scale(facing * scaleX, scaleY);
             if (p.status !== 'alive') ctx.globalAlpha = 0.56;
 
-            const sprite = avatarImagesRef.current.get(p.suitColorId);
-            if (sprite && sprite.complete && sprite.naturalWidth > 0) {
-              ctx.drawImage(sprite, -22, -26, 44, 44);
+            // Pacote: fantasma próprio; andando = 4 quadros; parado = pose em pé
+            const walkFrame = Math.floor((posRef.current.phase + idx) * 0.9) % 4;
+            const sprite =
+              (p.status !== 'alive' ? getGhostSprite(p.suitColorId, 44) : null) ??
+              (moving && !reduceMotion ? getWalkFrame(p.suitColorId, walkFrame, 44) : null) ??
+              getAvatarSprite(p.suitColorId, avatarImagesRef.current.get(p.suitColorId), 44);
+            if (sprite) {
+              ctx.drawImage(sprite, -22, -26);
             } else {
               ctx.beginPath();
               ctx.arc(0, 0, 16, 0, Math.PI * 2);
@@ -587,12 +623,49 @@ export function SkeldWalkCanvas({
           });
 
           ctx.restore();
+
+          // Setas na borda da tela apontando para painéis de emergência fora da visão
+          if (!isGhost) {
+            for (const panel of getEmergencyPanels(activeSabotage)) {
+              if (panel.done) continue;
+              const pp = getEmergencyPanelPoint(panel.sectorId);
+              const sx = pp.x - camX;
+              const sy = pp.y - camY;
+              if (sx > 0 && sx < viewW && sy > 0 && sy < viewH) continue;
+              const ang = Math.atan2(sy - viewH / 2, sx - viewW / 2);
+              const ax = Math.max(26, Math.min(viewW - 26, viewW / 2 + Math.cos(ang) * viewW));
+              const ay = Math.max(26, Math.min(viewH - 26, viewH / 2 + Math.sin(ang) * viewH));
+              ctx.save();
+              ctx.translate(ax, ay);
+              ctx.rotate(ang);
+              ctx.fillStyle = '#FF2E54';
+              ctx.strokeStyle = '#FFFFFF';
+              ctx.lineWidth = 2.5;
+              ctx.beginPath();
+              ctx.moveTo(16, 0);
+              ctx.lineTo(-10, -12);
+              ctx.lineTo(-4, 0);
+              ctx.lineTo(-10, 12);
+              ctx.closePath();
+              ctx.fill();
+              ctx.stroke();
+              ctx.restore();
+              ctx.font = '900 10px system-ui, sans-serif';
+              ctx.textAlign = 'center';
+              ctx.fillStyle = '#FFFFFF';
+              ctx.fillText(panel.panel === 'a' ? '1' : '2', ax, ay + 4);
+            }
+          }
         }
       }
 
       // Atualiza medidor FPS 1x por segundo
-      frameCounter += 1;
+      if (shouldRender) frameCounter += 1;
       if (now - fpsEpoch >= 1000) {
+        if (!document.hidden && !economyMode) {
+          slowSeconds = frameCounter < 40 ? slowSeconds + 1 : 0;
+          if (slowSeconds >= 2) lowPower = true;
+        }
         setFpsDisplay(frameCounter);
         frameCounter = 0;
         fpsEpoch = now;
@@ -680,6 +753,7 @@ export function SkeldWalkCanvas({
             }}
           >
             <svg viewBox="0 0 1600 960" width="100%" style={{ display: 'block' }}>
+              {minimapUrl && <image href={minimapUrl} x={0} y={0} width={1600} height={960} />}
               {Object.values(WORLD_SECTORS).map((s) => (
                 <rect
                   key={s.id}
@@ -688,8 +762,8 @@ export function SkeldWalkCanvas({
                   width={s.width}
                   height={s.height}
                   rx={16}
-                  fill={s.id === activePlayer.sectorId ? 'rgba(0, 229, 255, 0.35)' : '#15203E'}
-                  stroke={s.id === activePlayer.sectorId ? '#00E5FF' : '#445D9C'}
+                  fill={s.id === activePlayer.sectorId ? 'rgba(0, 229, 255, 0.28)' : minimapUrl ? 'transparent' : '#15203E'}
+                  stroke={s.id === activePlayer.sectorId ? '#00E5FF' : minimapUrl ? 'transparent' : '#445D9C'}
                   strokeWidth={18}
                 />
               ))}
@@ -741,7 +815,7 @@ export function SkeldWalkCanvas({
               ? nearbyAction.kind === 'emergency_button'
                 ? 'Reunião (E)'
                 : nearbyAction.kind === 'sabotage_panel'
-                  ? 'Desarmar (E)'
+                  ? 'Reparar (E)'
                   : `Usar: ${nearbyAction.label.slice(0, 22)}`
               : 'Aproxime-se de uma Task'}
           </button>

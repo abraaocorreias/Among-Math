@@ -161,6 +161,8 @@ export interface SabotageDefinition {
   impostorPrompt: string;
   crewmatePrompt: string;
   durationSeconds: number;
+  /** Setor do 2º painel do Modo Emergência (espelho de _emergency_partner_sector na 0010). */
+  partnerSectorId: RoomSectorId;
   panelSpec?: Panel2x2Spec;
   talesDiagram?: TalesDiagramSpec;
   triageConfig?: {
@@ -295,6 +297,10 @@ export interface SabotageState {
   triggeredByPlayerId: string;
   expiresAt: number;
   resolved: boolean;
+  /** Modo Emergência (0010): progresso dos 2 painéis — só booleanos, sem quem reparou. */
+  repairs?: { a: boolean; b: boolean };
+  /** Só no motor local DEV: quem reparou cada painel (o servidor guarda isso em sabotages.repairs). */
+  repairedBy?: { a?: string; b?: string };
 }
 
 export interface ChatMessage {

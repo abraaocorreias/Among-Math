@@ -10,6 +10,7 @@ import stabilitySql from '../../supabase/migrations/0006_stability_hot_path.sql?
 import impostorSql from '../../supabase/migrations/0007_impostor_charges_quick_challenges.sql?raw';
 import quickModulesSql from '../../supabase/migrations/0008_quick_modules_potenciacao_radiciacao.sql?raw';
 import unifiedTopicsSql from '../../supabase/migrations/0009_unified_topics_telao.sql?raw';
+import emergencySql from '../../supabase/migrations/0010_emergency_reflex_repairs.sql?raw';
 import { SKELD_CORRIDORS } from '../data/skeldMap';
 import { SABOTAGES_CATALOG, TASKS_CATALOG } from '../data/tasksCatalog';
 
@@ -138,10 +139,10 @@ describe('Auditoria do Schema SQL, RLS e Gabaritos Fora do Repositório Público
 
   it('nunca expõe ou referencia chave administrativa secreta nas migrações', () => {
     const combined = [
-      schemaSql, seedPublicSql, authSnapSql, rpcsSql, teacherTelaoSql, stabilitySql, impostorSql, quickModulesSql, unifiedTopicsSql,
+      schemaSql, seedPublicSql, authSnapSql, rpcsSql, teacherTelaoSql, stabilitySql, impostorSql, quickModulesSql, unifiedTopicsSql, emergencySql,
     ].join('\n').toLowerCase();
     // Migrações públicas nunca carregam linhas do banco de perguntas (gabaritos ficam no seed privado)
-    expect(`${impostorSql}\n${quickModulesSql}\n${unifiedTopicsSql}`).not.toMatch(/insert into public\.quick_question_bank/);
+    expect(`${impostorSql}\n${quickModulesSql}\n${unifiedTopicsSql}\n${emergencySql}`).not.toMatch(/insert into public\.quick_question_bank/);
     const forbiddenRole = ['service', 'role'].join('_');
     expect(combined).not.toContain(forbiddenRole);
     expect(teacherTelaoSql).toContain('public.teacher_audit_logs');

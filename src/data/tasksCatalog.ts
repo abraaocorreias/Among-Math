@@ -642,8 +642,9 @@ export const SABOTAGES_CATALOG: Record<SabotageId, SabotageDefinition> = {
     impostorPrompt:
       'Acerte 1 desafio rápido para liberar esta sabotagem (sabotar exige domínio do conteúdo).',
     crewmatePrompt:
-      'O Impostor espalhou uma falsa proporção na Cafeteria! Desarme identificando o impostor lógico e justificando.',
+      'EMERGÊNCIA! Pane na Cafeteria: religuem os fios lá e façam a sequência de estabilização na Navegação — dois tripulantes, ao mesmo tempo!',
     durationSeconds: 45,
+    partnerSectorId: 'navegacao',
     triageConfig: {
       statement:
         '"Se um astronauta de 5 anos calça bota 28, com 10 anos ele vai calçar bota 56!"',
@@ -666,8 +667,9 @@ export const SABOTAGES_CATALOG: Record<SabotageId, SabotageDefinition> = {
     impostorPrompt:
       'Acerte 1 desafio rápido para liberar o curto-circuito na Elétrica.',
     crewmatePrompt:
-      'O Impostor ligou os fios em andares trocados! Realinhe os números no mesmo andar do Painel 2×2 para restaurar a energia.',
+      'EMERGÊNCIA! Curto na Elétrica: religuem os fios lá e façam a sequência de estabilização no Reator — dois tripulantes, ao mesmo tempo!',
     durationSeconds: 45,
+    partnerSectorId: 'reator',
     talesDiagram: {
       parallelBarsLabel: '3 dutos paralelos',
       leftLineLabel: 'Fio E',

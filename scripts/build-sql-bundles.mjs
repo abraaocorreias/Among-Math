@@ -1,6 +1,6 @@
 /**
  * Gera os dois bundles prontos para copiar e colar no SQL Editor do Supabase:
- * 1. supabase/bundle_for_sql_editor.sql (público: 0001..0009 concatenadas + queries de verificação)
+ * 1. supabase/bundle_for_sql_editor.sql (público: 0001..0010 concatenadas + queries de verificação)
  * 2. supabase/seed_private/bundle_private.sql (gitignored: gabaritos reais idempotentes + contagem)
  */
 import { execFileSync } from 'node:child_process';
@@ -26,6 +26,7 @@ export function buildSqlBundles() {
   const m7 = read('supabase/migrations/0007_impostor_charges_quick_challenges.sql');
   const m8 = read('supabase/migrations/0008_quick_modules_potenciacao_radiciacao.sql');
   const m9 = read('supabase/migrations/0009_unified_topics_telao.sql');
+  const m10 = read('supabase/migrations/0010_emergency_reflex_repairs.sql');
 
   const publicBundle = `-- ============================================================================
 -- BUNDLE ÚNICO PARA O SQL EDITOR DO SUPABASE (PÚBLICO / SEM GABARITOS)
@@ -33,32 +34,35 @@ export function buildSqlBundles() {
 -- Execute este arquivo ANTES de colar supabase/seed_private/bundle_private.sql.
 -- ============================================================================
 
--- >>> SEÇÃO 1/9: 0001_schema_and_rls.sql <<<
+-- >>> SEÇÃO 1/10: 0001_schema_and_rls.sql <<<
 ${m1}
 
--- >>> SEÇÃO 2/9: 0002_seed_skeld_catalog.sql <<<
+-- >>> SEÇÃO 2/10: 0002_seed_skeld_catalog.sql <<<
 ${m2}
 
--- >>> SEÇÃO 3/9: 0003_auth_and_snapshot_rpc.sql <<<
+-- >>> SEÇÃO 3/10: 0003_auth_and_snapshot_rpc.sql <<<
 ${m3}
 
--- >>> SEÇÃO 4/9: 0004_game_rpcs.sql <<<
+-- >>> SEÇÃO 4/10: 0004_game_rpcs.sql <<<
 ${m4}
 
--- >>> SEÇÃO 5/9: 0005_teacher_panel_and_telao.sql <<<
+-- >>> SEÇÃO 5/10: 0005_teacher_panel_and_telao.sql <<<
 ${m5}
 
--- >>> SEÇÃO 6/9: 0006_stability_hot_path.sql <<<
+-- >>> SEÇÃO 6/10: 0006_stability_hot_path.sql <<<
 ${m6}
 
--- >>> SEÇÃO 7/9: 0007_impostor_charges_quick_challenges.sql <<<
+-- >>> SEÇÃO 7/10: 0007_impostor_charges_quick_challenges.sql <<<
 ${m7}
 
--- >>> SEÇÃO 8/9: 0008_quick_modules_potenciacao_radiciacao.sql <<<
+-- >>> SEÇÃO 8/10: 0008_quick_modules_potenciacao_radiciacao.sql <<<
 ${m8}
 
--- >>> SEÇÃO 9/9: 0009_unified_topics_telao.sql <<<
+-- >>> SEÇÃO 9/10: 0009_unified_topics_telao.sql <<<
 ${m9}
+
+-- >>> SEÇÃO 10/10: 0010_emergency_reflex_repairs.sql <<<
+${m10}
 
 -- ============================================================================
 -- VERIFICAÇÃO FINAL AUTOMÁTICA (confira os resultados na aba Results)

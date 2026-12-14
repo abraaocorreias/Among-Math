@@ -25,6 +25,7 @@ import {
 import { RoleRevealModal } from '../components/RoleRevealModal';
 import { SkeldMap } from '../components/SkeldMap';
 import { SkeldWalkCanvas } from '../components/SkeldWalkCanvas';
+import { ReflexRepairModal } from '../components/ReflexRepairModal';
 import { TaskModal } from '../components/TaskModal';
 import { TaskProgressBar } from '../components/TaskProgressBar';
 import { GAME_ASSETS } from '../data/assets';
@@ -34,6 +35,7 @@ import {
   SABOTAGES_CATALOG,
   TASKS_CATALOG,
 } from '../data/tasksCatalog';
+import { EmergencyPanelId, getEmergencyPanels } from '../game/emergency';
 import { pickNextTask } from '../game/nextTask';
 import { RECHARGE_PROMPT_TEXT } from '../engine/rules';
 import { soundEngine } from '../services/soundEngine';
@@ -101,7 +103,9 @@ interface MatchViewProps {
   ) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string };
   onResolveSabotage: (
     playerId: string,
-  ) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string };
+    panel: EmergencyPanelId,
+    payload: Record<string, unknown>,
+  ) => Promise<{ ok: boolean; error?: string; message?: string; completed?: boolean }>;
   onStartMeeting: (
     callerId: string,
     reason: 'body_report' | 'emergency_button',
@@ -155,7 +159,6 @@ export function MatchView({
   onFinishRoleReveal,
   onMoveToSector,
   onValidateTaskStep,
-  onValidateSabotageStep,
   onTaskAttemptError,
   onCompleteTask,
   onEliminate,
@@ -211,11 +214,14 @@ export function MatchView({
     return () => window.clearInterval(interval);
   }, [getServerNowMs]);
 
+  // Sirene do Modo Emergência: toca ao disparar e repete a cada 4 s enquanto houver painel pendente
+  const emergencyActive = Boolean(room.activeSabotage && !room.activeSabotage.resolved && room.phase === 'playing');
   useEffect(() => {
-    if (room.activeSabotage && !room.activeSabotage.resolved) {
-      soundEngine.playSabotageAlarm();
-    }
-  }, [room.activeSabotage?.id, room.activeSabotage?.resolved]);
+    if (!emergencyActive) return;
+    soundEngine.playSabotageAlarm();
+    const id = window.setInterval(() => soundEngine.playSabotageAlarm(), 4000);
+    return () => window.clearInterval(id);
+  }, [emergencyActive, room.activeSabotage?.id]);
 
   useEffect(() => {
     if (room.phase === 'ended' && room.winner) {
@@ -321,6 +327,11 @@ export function MatchView({
       setOpenTask(t);
     }
   }
+
+  const emergencyPanels = getEmergencyPanels(room.activeSabotage);
+  const myEmergencyPanel = isAlive
+    ? emergencyPanels.find((p) => p.sectorId === activePlayer.sectorId && !p.done) ?? null
+    : null;
 
   const sabotageRemaining =
     room.activeSabotage && !room.activeSabotage.resolved
@@ -508,31 +519,51 @@ export function MatchView({
       )}
 
       {room.activeSabotage && !room.activeSabotage.resolved && (
-        <div className="alert-banner danger neon-pulse" style={{ alignItems: 'center' }}>
-          <img
-            src={GAME_ASSETS.effects.sabotage}
-            alt=""
-            width={68}
-            height={42}
-            style={{ borderRadius: 8, objectFit: 'cover', flexShrink: 0 }}
+        <>
+          <div
+            className={`emergency-vignette ${reduceMotion ? '' : 'is-flashing'}`}
+            style={{ backgroundImage: `url(${GAME_ASSETS.effects.emergencyOverlay})` }}
+            aria-hidden="true"
           />
-          <div style={{ flex: 1 }}>
-            <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <AlertOctagon size={18} /> SABOTAGEM ATIVA: {room.activeSabotage.title}
-            </strong>{' '}
-            — Tempo restante: <span className="tabular">{sabotageRemaining}s</span>. Vá até{' '}
-            <strong>{SKELD_SECTORS[room.activeSabotage.sectorId].name}</strong> para desarmar!
+          <div
+            className={`alert-banner danger emergency-banner ${reduceMotion ? '' : 'neon-pulse'}`}
+            role="alert"
+          >
+            <img
+              src={GAME_ASSETS.effects.sabotage}
+              alt=""
+              width={68}
+              height={42}
+              style={{ borderRadius: 8, objectFit: 'cover', flexShrink: 0 }}
+            />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <AlertOctagon size={18} /> EMERGÊNCIA NA NAVE — pane em {SKELD_SECTORS[room.activeSabotage.sectorId].name}
+              </strong>
+              <div className="emergency-panels">
+                {emergencyPanels.map((p) => (
+                  <span key={p.panel} className={`emergency-panel-chip ${p.done ? 'is-done' : ''}`}>
+                    {p.done ? '✓' : p.panel === 'a' ? '1' : '2'} {p.title} ·{' '}
+                    <strong>{SKELD_SECTORS[p.sectorId].name}</strong>
+                  </span>
+                ))}
+              </div>
+              <small>Dois tripulantes diferentes, um em cada painel. Corram!</small>
+            </div>
+            <span className={`emergency-timer tabular ${sabotageRemaining <= 10 ? 'is-urgent' : ''}`}>
+              {sabotageRemaining}s
+            </span>
+            {myEmergencyPanel && (
+              <button
+                type="button"
+                className="btn btn-sm btn-warning"
+                onClick={() => setOpenDisarmSabotage(true)}
+              >
+                <Wrench size={14} /> Reparar agora
+              </button>
+            )}
           </div>
-          {isAlive && activePlayer.sectorId === room.activeSabotage.sectorId && (
-            <button
-              type="button"
-              className="btn btn-sm btn-warning"
-              onClick={() => setOpenDisarmSabotage(true)}
-            >
-              <Wrench size={14} /> Desarmar Agora
-            </button>
-          )}
-        </div>
+        </>
       )}
 
       {actionError && (
@@ -892,21 +923,15 @@ export function MatchView({
         />
       )}
 
-      {openDisarmSabotage && room.activeSabotage && (
-        <TaskModal
-          sabotage={SABOTAGES_CATALOG[room.activeSabotage.id]}
-          role={role}
-          onValidateTaskStep={(taskId, step, payload) =>
-            onValidateTaskStep(activePlayer.id, taskId, step, payload)
-          }
-          onValidateSabotageStep={onValidateSabotageStep}
-          onAttemptError={(taskId, cat, sc) =>
-            onTaskAttemptError(activePlayer.id, taskId, cat, sc)
-          }
-          onComplete={() => {
-            void runWithFeedback(() => onResolveSabotage(activePlayer.id));
-            setOpenDisarmSabotage(false);
-          }}
+      {openDisarmSabotage && room.activeSabotage && myEmergencyPanel && (
+        <ReflexRepairModal
+          key={`${room.activeSabotage.id}:${myEmergencyPanel.panel}`}
+          panel={myEmergencyPanel.panel}
+          sectorName={SKELD_SECTORS[myEmergencyPanel.sectorId].name}
+          expiresAt={room.activeSabotage.expiresAt}
+          getNowMs={getServerNowMs}
+          reduceMotion={reduceMotion}
+          submit={(payload) => onResolveSabotage(activePlayer.id, myEmergencyPanel.panel, payload)}
           onClose={() => setOpenDisarmSabotage(false)}
         />
       )}

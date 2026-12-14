@@ -184,6 +184,7 @@ async function main() {
   await db.exec(readSql('supabase/migrations/0007_impostor_charges_quick_challenges.sql'));
   await db.exec(readSql('supabase/migrations/0008_quick_modules_potenciacao_radiciacao.sql'));
   await db.exec(readSql('supabase/migrations/0009_unified_topics_telao.sql'));
+  await db.exec(readSql('supabase/migrations/0010_emergency_reflex_repairs.sql'));
   // Banco FALSO de desafios rápidos (os reais ficam em supabase/seed_private/, fora do Git)
   await db.exec(`
     insert into public.quick_question_bank (id, topic, family, format, tier, prompt, answer_spec, hint) values
@@ -194,7 +195,7 @@ async function main() {
       ('fake_q5', 'potenciacao', 'P4', 'eject_false', 'relampago', '{"options":["k","l","m","n"]}', '{"correct":"m"}', 'Dica fake 5')
     on conflict (id) do nothing;
   `);
-  console.log('[PASSOU] Migrations 0001–0009 + seed falso aplicadas sem erros SQL.');
+  console.log('[PASSOU] Migrations 0001–0010 + seed falso aplicadas sem erros SQL.');
 
   // 3. Professor autorizado cria sala; aluno anônimo E usuário não-anônimo fora da allowlist são bloqueados
   await expectError(
@@ -669,6 +670,49 @@ async function main() {
     assert.ok(allowedLabels.includes(t.mathTopic), `Tema do Telão fora do conjunto unificado: ${t.mathTopic}`);
   }
 
+  // 0010: MODO EMERGÊNCIA — 2 painéis em setores diferentes, jogadores diferentes, sem conta
+  const emA = STUDENT_IDS[crewmateIndices[2]];
+  const emB = STUDENT_IDS[crewmateIndices[3] ?? crewmateIndices[0]];
+  const emCall = (uid, sql, params) =>
+    runAs(db, 'authenticated', uid, async () => (await db.query(sql, params)).rows[0].res);
+  await emCall(emA, `select public.move_sector($1, 'cafeteria') as res`, [roomId]);
+  const snapEmergency = await emCall(emA, `select public.fetch_room_snapshot($1) as res`, [roomId]);
+  assert.deepEqual(snapEmergency.room.activeSabotage.repairs, { a: false, b: false }, 'Snapshot traz progresso dos 2 painéis (só booleanos)');
+  const wrongWires = await emCall(
+    emA,
+    `select public.resolve_sabotage($1, 'reflex_a', '{"wires":[{"from":"vermelho","to":"azul"},{"from":"azul","to":"vermelho"},{"from":"amarelo","to":"amarelo"},{"from":"verde","to":"verde"}]}'::jsonb) as res`,
+    [roomId],
+  );
+  assert.equal(wrongWires.ok, false, 'Fios trocados não reparam');
+  const wrongSector = await emCall(emA, `select public.resolve_sabotage($1, 'reflex_b', '{"sequence":[1,2,3,4,5,6]}'::jsonb) as res`, [roomId]);
+  assert.equal(wrongSector.ok, false, 'Painel B só funciona no setor parceiro');
+  const goodWires = `{"wires":[{"from":"vermelho","to":"vermelho"},{"from":"azul","to":"azul"},{"from":"amarelo","to":"amarelo"},{"from":"verde","to":"verde"}]}`;
+  const panelA = await emCall(emA, `select public.resolve_sabotage($1, 'reflex_a', $2::jsonb) as res`, [roomId, goodWires]);
+  assert.equal(panelA.ok, true);
+  assert.equal(panelA.completed, false, 'Um painel só não encerra a emergência');
+  const sabRow = await db.query(`select resolved, repairs from public.sabotages where room_id = $1 order by created_at desc limit 1`, [roomId]);
+  assert.equal(sabRow.rows[0].resolved, false);
+  // O mesmo aluno não pode fazer os dois painéis
+  await emCall(emA, `select public.move_sector($1, 'navegacao') as res`, [roomId]);
+  const samePlayer = await emCall(emA, `select public.resolve_sabotage($1, 'reflex_b', '{"sequence":[1,2,3,4,5,6]}'::jsonb) as res`, [roomId]);
+  assert.equal(samePlayer.ok, false, 'Outro tripulante precisa fazer o 2º painel');
+  assert.match(samePlayer.message, /outro tripulante/i, `Recusa deve ser por jogador repetido: ${samePlayer.message}`);
+  await emCall(emB, `select public.move_sector($1, 'cafeteria') as res`, [roomId]);
+  await emCall(emB, `select public.move_sector($1, 'navegacao') as res`, [roomId]);
+  const badSeq = await emCall(emB, `select public.resolve_sabotage($1, 'reflex_b', '{"sequence":[1,2,4,3,5,6]}'::jsonb) as res`, [roomId]);
+  assert.equal(badSeq.ok, false, 'Sequência fora de ordem não repara');
+  const panelB = await emCall(emB, `select public.resolve_sabotage($1, 'reflex_b', '{"sequence":[1,2,3,4,5,6]}'::jsonb) as res`, [roomId]);
+  assert.equal(panelB.ok, true);
+  assert.equal(panelB.completed, true, 'Dois painéis por jogadores diferentes encerram a emergência');
+  // Volta os dois para a Cafeteria (ajuste direto: move_sector tem limite de frequência)
+  await db.query(`update public.match_players set sector_id = 'cafeteria' where room_id = $1 and user_id = any($2::uuid[])`, [roomId, [emA, emB]]);
+  console.log('[PASSOU] Modo Emergência (0010): 2 painéis, setores e jogadores diferentes, sem gabarito e progresso só em booleanos.');
+
+  // Compatibilidade: o desarme antigo (triagem) continua aceito pelo servidor
+  await db.query(
+    `insert into public.sabotages (room_id, sabotage_id, sector_id, title, expires_at) values ($1, 'sabotage_cafeteria', 'cafeteria', 'Teste compat', now() + interval '45 seconds')`,
+    [roomId],
+  );
   const sabResolve = await runAs(
     db,
     'authenticated',
@@ -681,7 +725,7 @@ async function main() {
       return r.rows[0].res;
     },
   );
-  assert.equal(sabResolve.ok, true);
+  assert.equal(sabResolve.ok, true, JSON.stringify(sabResolve));
   assert.equal(sabResolve.completed, true);
   console.log('[PASSOU] Sabotagem exige desafio acertado (erro = pausa + dica + nova variante), Telão sem recargas + resolve_sabotage.');
 
