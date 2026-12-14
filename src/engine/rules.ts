@@ -8,6 +8,11 @@ export const MAX_ROOMS = 4;
 export const INITIAL_KILL_IMMUNITY_MS = 20_000;
 export const CHAT_RATE_LIMIT_MS = 3_000;
 
+/** Teto de cargas de eliminação acumuladas (1ª eliminação começa carregada). */
+export const MAX_KILL_CHARGES = 1;
+export const INITIAL_KILL_CHARGES = 1;
+export const RECHARGE_PROMPT_TEXT = 'Responda 1 desafio rápido para recarregar eliminação';
+
 export type PlayerCountSeverity =
   | 'too_few'
   | 'below_ideal'
@@ -196,4 +201,49 @@ export function tallyVotes(
     isSkipMajority: false,
     counts,
   };
+}
+
+/** Pausa anti-chute após erro: 4s no 1º erro seguido, 6s a partir do 2º (igual ao servidor). */
+export function wrongAnswerLockSeconds(previousWrongStreak: number): number {
+  return previousWrongStreak >= 1 ? 6 : 4;
+}
+
+export interface QuickOutcomeSecret {
+  killCharges?: number;
+  sabotageUnlocked?: boolean;
+  answerLockedUntil?: number | null;
+  wrongStreak?: number;
+}
+
+/**
+ * Espelho puro de `answer_quick_challenge` (0007): acerto concede +1 carga (teto 1)
+ * ou libera a sabotagem; erro aplica pausa curta e incrementa a sequência de erros.
+ */
+export function applyQuickChallengeOutcome<T extends QuickOutcomeSecret>(
+  secret: T,
+  purpose: 'task' | 'kill_recharge' | 'sabotage_unlock',
+  correct: boolean,
+  now: number,
+): T {
+  const streak = secret.wrongStreak ?? 0;
+  if (!correct) {
+    return {
+      ...secret,
+      wrongStreak: Math.min(streak + 1, 10),
+      answerLockedUntil: now + wrongAnswerLockSeconds(streak) * 1000,
+    };
+  }
+  return {
+    ...secret,
+    wrongStreak: 0,
+    killCharges:
+      purpose === 'kill_recharge'
+        ? Math.min(MAX_KILL_CHARGES, (secret.killCharges ?? 0) + 1)
+        : secret.killCharges,
+    sabotageUnlocked: purpose === 'sabotage_unlock' ? true : secret.sabotageUnlocked,
+  };
+}
+
+export function isAnswerLocked(secret: QuickOutcomeSecret | undefined, now: number): boolean {
+  return Boolean(secret?.answerLockedUntil && now < secret.answerLockedUntil);
 }

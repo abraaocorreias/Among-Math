@@ -1,396 +1,956 @@
 {
-  "generatedAt": "2026-12-09T05:10:49.883Z",
-  "styleBase": "2D cartoon game art inspired by Among Us, bold thick clean black ink outlines, vibrant flat cel-shading with crisp neon cyan and magenta rim-light highlights, playful sci-fi spaceship aesthetic for teenagers, high contrast, readable at small sizes, no text, no letters, no watermark.",
-  "assets": [
-    {
-      "id": "logo-skeld",
-      "path": "assets/brand/logo-skeld.webp",
-      "category": "brand",
-      "source": "nano-banana",
-      "width": 256,
-      "height": 256,
-      "sizeKB": 14.8,
-      "transparent": true,
-      "prompt": "Cute bold cartoon sci-fi spaceship flying diagonally with a glowing neon cyan 2x2 holographic grid hologram and purple/cyan star trail, isolated on #00FF00."
-    },
-    {
-      "id": "space-bg",
-      "path": "assets/backgrounds/space-bg.webp",
-      "category": "background",
-      "source": "nano-banana",
-      "width": 1280,
-      "height": 720,
-      "sizeKB": 8.5,
-      "transparent": false,
-      "prompt": "Wide 16:9 deep outer space #070B18 cartoon background with subtle indigo/violet nebula glow, crisp twinkling stars and distant ringed planet."
-    },
-    {
-      "id": "skeld-hull",
-      "path": "assets/map/skeld-hull.webp",
-      "category": "map",
-      "source": "nano-banana",
-      "width": 960,
-      "height": 540,
-      "sizeKB": 26.5,
-      "transparent": false,
-      "prompt": "Top-down 16:9 stylized cartoon sci-fi spaceship outer hull silhouette in dark navy with glowing neon cyan edge trim."
-    },
-    {
-      "id": "role-crewmate",
-      "path": "assets/roles/role-crewmate.webp",
-      "category": "role",
-      "source": "nano-banana",
-      "width": 256,
-      "height": 256,
-      "sizeKB": 12.1,
-      "transparent": false,
-      "prompt": "Heroic 2D cartoon cyan astronaut crewmate holding a glowing neon lime-green wrench inside a dark circular sci-fi badge."
-    },
-    {
-      "id": "role-impostor",
-      "path": "assets/roles/role-impostor.webp",
-      "category": "role",
-      "source": "nano-banana",
-      "width": 256,
-      "height": 256,
-      "sizeKB": 11.3,
-      "transparent": false,
-      "prompt": "Mischievous 2D cartoon crimson-red astronaut impostor with glowing menacing visor shine and red-magenta sparks inside a dark badge."
-    },
-    {
-      "id": "role-ghost",
-      "path": "assets/roles/role-ghost.webp",
-      "category": "role",
-      "source": "nano-banana",
-      "width": 192,
-      "height": 192,
-      "sizeKB": 10,
-      "transparent": true,
-      "prompt": "Friendly translucent glowing sky-blue and violet cartoon astronaut ghost with wavy floating tail, isolated on #00FF00."
-    },
-    {
-      "id": "emergency-meeting",
-      "path": "assets/effects/emergency-meeting.webp",
-      "category": "effect",
-      "source": "nano-banana",
-      "width": 512,
-      "height": 256,
-      "sizeKB": 42,
-      "transparent": false,
-      "prompt": "Wide comic cartoon red emergency button under glass cover alongside a megaphone with electric yellow/orange burst rays."
-    },
-    {
-      "id": "elimination-effect",
-      "path": "assets/effects/elimination-effect.webp",
-      "category": "effect",
-      "source": "nano-banana",
-      "width": 512,
-      "height": 256,
-      "sizeKB": 22.2,
-      "transparent": false,
-      "prompt": "Wide dramatic comic cartoon action burst showing an ejected astronaut helmet visor silhouette with neon crimson/magenta shockwave."
-    },
-    {
-      "id": "sabotage-alert",
-      "path": "assets/effects/sabotage-alert.webp",
-      "category": "effect",
-      "source": "nano-banana",
-      "width": 512,
-      "height": 256,
-      "sizeKB": 33.6,
-      "transparent": false,
-      "prompt": "Wide cartoon sci-fi electrical warning panel sparking with bright neon red and yellow short-circuit bolts and hazard stripes."
-    },
-    {
-      "id": "sector-armazem",
-      "path": "assets/sectors/sector-armazem.webp",
-      "category": "sector",
-      "source": "nano-banana",
-      "width": 160,
-      "height": 160,
-      "sizeKB": 8.4,
-      "transparent": true,
-      "prompt": "Single cartoon sci-fi glowing holographic 2x2 calibration grid console tablet with cyan and yellow cells, isolated on #FF00FF."
-    },
-    {
-      "id": "sector-navegacao",
-      "path": "assets/sectors/sector-navegacao.webp",
-      "category": "sector",
-      "source": "nano-banana",
-      "width": 160,
-      "height": 160,
-      "sizeKB": 10.1,
-      "transparent": true,
-      "prompt": "Single cartoon sci-fi green neon circular radar screen targeting stylized grey cartoon asteroids, isolated on #FF00FF."
-    },
-    {
-      "id": "sector-hangares",
-      "path": "assets/sectors/sector-hangares.webp",
-      "category": "sector",
-      "source": "nano-banana",
-      "width": 160,
-      "height": 160,
-      "sizeKB": 7.3,
-      "transparent": true,
-      "prompt": "Single cartoon sci-fi twin spaceship docking hangar bays framed by parallel glowing cyan guide beams, isolated on #00FF00."
-    },
-    {
-      "id": "sector-comunicacoes",
-      "path": "assets/sectors/sector-comunicacoes.webp",
-      "category": "sector",
-      "source": "nano-banana",
-      "width": 160,
-      "height": 160,
-      "sizeKB": 9.6,
-      "transparent": true,
-      "prompt": "Single cartoon sci-fi radio communications tower beside bright yellow sun casting sunbeams and shadow, isolated on #FF00FF."
-    },
-    {
-      "id": "sector-medbay",
-      "path": "assets/sectors/sector-medbay.webp",
-      "category": "sector",
-      "source": "nano-banana",
-      "width": 160,
-      "height": 160,
-      "sizeKB": 8.5,
-      "transparent": true,
-      "prompt": "Single cartoon sci-fi medical scanner pad emitting bright emerald green neon scanning rings, isolated on #FF00FF."
-    },
-    {
-      "id": "sector-cafeteria",
-      "path": "assets/sectors/sector-cafeteria.svg",
-      "category": "sector",
-      "source": "svg-cartoon-matched (nano-banana quota 429 fallback)",
-      "width": 160,
-      "height": 160,
-      "sizeKB": 0.8,
-      "transparent": true,
-      "prompt": "Single cartoon sci-fi glowing cyan crystal fuel canister beside a futuristic space mug, isolated centered on a completely flat pure solid bright lime green #00FF00 background."
-    },
-    {
-      "id": "sector-motores",
-      "path": "assets/sectors/sector-motores.svg",
-      "category": "sector",
-      "source": "svg-cartoon-matched (nano-banana quota 429 fallback)",
-      "width": 160,
-      "height": 160,
-      "sizeKB": 0.6,
-      "transparent": true,
-      "prompt": "Single cartoon sci-fi spaceship thruster engine turbine with glowing blue-orange plasma flame core, isolated centered on a completely flat pure solid bright lime green #00FF00 background."
-    },
-    {
-      "id": "sector-eletrica",
-      "path": "assets/sectors/sector-eletrica.svg",
-      "category": "sector",
-      "source": "svg-cartoon-matched (nano-banana quota 429 fallback)",
-      "width": 160,
-      "height": 160,
-      "sizeKB": 0.8,
-      "transparent": true,
-      "prompt": "Single cartoon sci-fi electrical junction box showing 3 horizontal parallel grey pipes crossed by 2 diagonal colorful glowing neon wires (orange and cyan), isolated centered on a completely flat pure solid bright lime green #00FF00 background."
-    },
-    {
-      "id": "sector-reator",
-      "path": "assets/sectors/sector-reator.svg",
-      "category": "sector",
-      "source": "svg-cartoon-matched (nano-banana quota 429 fallback)",
-      "width": 160,
-      "height": 160,
-      "sizeKB": 0.5,
-      "transparent": true,
-      "prompt": "Single cartoon sci-fi reactor core module with 3 parallel glowing cyan and purple energy bars, isolated centered on a completely flat pure solid bright lime green #00FF00 background."
-    },
-    {
-      "id": "avatar-terracota",
-      "suitColorId": "terracota",
-      "suitName": "Vermelho Fogo",
-      "path": "assets/avatars/astronaut-terracota.webp",
-      "category": "avatar",
-      "source": "nano-banana-recolored",
-      "width": 160,
-      "height": 160,
-      "sizeKB": 4.4,
-      "transparent": true
-    },
-    {
-      "id": "avatar-laranja",
-      "suitColorId": "laranja",
-      "suitName": "Laranja Neon",
-      "path": "assets/avatars/astronaut-laranja.webp",
-      "category": "avatar",
-      "source": "nano-banana-recolored",
-      "width": 160,
-      "height": 160,
-      "sizeKB": 4.7,
-      "transparent": true
-    },
-    {
-      "id": "avatar-ouro",
-      "suitColorId": "ouro",
-      "suitName": "Amarelo Solar",
-      "path": "assets/avatars/astronaut-ouro.webp",
-      "category": "avatar",
-      "source": "nano-banana-recolored",
-      "width": 160,
-      "height": 160,
-      "sizeKB": 4.9,
-      "transparent": true
-    },
-    {
-      "id": "avatar-ocre",
-      "suitColorId": "ocre",
-      "suitName": "Dourado Âmbar",
-      "path": "assets/avatars/astronaut-ocre.webp",
-      "category": "avatar",
-      "source": "nano-banana-recolored",
-      "width": 160,
-      "height": 160,
-      "sizeKB": 4.9,
-      "transparent": true
-    },
-    {
-      "id": "avatar-esmeralda",
-      "suitColorId": "esmeralda",
-      "suitName": "Verde Lima",
-      "path": "assets/avatars/astronaut-esmeralda.webp",
-      "category": "avatar",
-      "source": "nano-banana-recolored",
-      "width": 160,
-      "height": 160,
-      "sizeKB": 4.7,
-      "transparent": true
-    },
-    {
-      "id": "avatar-pinho",
-      "suitColorId": "pinho",
-      "suitName": "Verde Esmeralda",
-      "path": "assets/avatars/astronaut-pinho.webp",
-      "category": "avatar",
-      "source": "nano-banana-recolored",
-      "width": 160,
-      "height": 160,
-      "sizeKB": 4.3,
-      "transparent": true
-    },
-    {
-      "id": "avatar-ciano",
-      "suitColorId": "ciano",
-      "suitName": "Ciano Laser",
-      "path": "assets/avatars/astronaut-ciano.webp",
-      "category": "avatar",
-      "source": "nano-banana-recolored",
-      "width": 160,
-      "height": 160,
-      "sizeKB": 4.9,
-      "transparent": true
-    },
-    {
-      "id": "avatar-ceu",
-      "suitColorId": "ceu",
-      "suitName": "Azul Elétrico",
-      "path": "assets/avatars/astronaut-ceu.webp",
-      "category": "avatar",
-      "source": "nano-banana-recolored",
-      "width": 160,
-      "height": 160,
-      "sizeKB": 4.7,
-      "transparent": true
-    },
-    {
-      "id": "avatar-oceano",
-      "suitColorId": "oceano",
-      "suitName": "Azul Cobalto",
-      "path": "assets/avatars/astronaut-oceano.webp",
-      "category": "avatar",
-      "source": "nano-banana-recolored",
-      "width": 160,
-      "height": 160,
-      "sizeKB": 4.4,
-      "transparent": true
-    },
-    {
-      "id": "avatar-ameixa",
-      "suitColorId": "ameixa",
-      "suitName": "Roxo Cósmico",
-      "path": "assets/avatars/astronaut-ameixa.webp",
-      "category": "avatar",
-      "source": "nano-banana-recolored",
-      "width": 160,
-      "height": 160,
-      "sizeKB": 4.4,
-      "transparent": true
-    },
-    {
-      "id": "avatar-coral",
-      "suitColorId": "coral",
-      "suitName": "Rosa Choque",
-      "path": "assets/avatars/astronaut-coral.webp",
-      "category": "avatar",
-      "source": "nano-banana-recolored",
-      "width": 160,
-      "height": 160,
-      "sizeKB": 4.4,
-      "transparent": true
-    },
-    {
-      "id": "avatar-bronze",
-      "suitColorId": "bronze",
-      "suitName": "Marrom Meteoro",
-      "path": "assets/avatars/astronaut-bronze.webp",
-      "category": "avatar",
-      "source": "nano-banana-recolored",
-      "width": 160,
-      "height": 160,
-      "sizeKB": 4.5,
-      "transparent": true
-    },
-    {
-      "id": "avatar-grafite",
-      "suitColorId": "grafite",
-      "suitName": "Preto Espacial",
-      "path": "assets/avatars/astronaut-grafite.webp",
-      "category": "avatar",
-      "source": "nano-banana-recolored",
-      "width": 160,
-      "height": 160,
-      "sizeKB": 3.9,
-      "transparent": true
-    },
-    {
-      "id": "avatar-prata",
-      "suitColorId": "prata",
-      "suitName": "Prata Estelar",
-      "path": "assets/avatars/astronaut-prata.webp",
-      "category": "avatar",
-      "source": "nano-banana-recolored",
-      "width": 160,
-      "height": 160,
-      "sizeKB": 4.3,
-      "transparent": true
-    },
-    {
-      "id": "avatar-marfim",
-      "suitColorId": "marfim",
-      "suitName": "Branco Lunar",
-      "path": "assets/avatars/astronaut-marfim.webp",
-      "category": "avatar",
-      "source": "nano-banana-recolored",
-      "width": 160,
-      "height": 160,
-      "sizeKB": 4.4,
-      "transparent": true
-    }
-  ],
-  "proceduralAnimations": {
-    "source": "canvas-2d-original",
-    "license": "original-project",
-    "description": "Ciclo de caminhada procedural (bob vertical, squash/stretch e flip esquerda/direita), respiração idle e flutuação translúcida de fantasma aplicados sobre os sprites astronaut-*.webp, desativados sob prefers-reduced-motion e botão Sem movimento."
+  "version": 3,
+  "project": "Operação Nave Skeld",
+  "style": "2D Vetorial Limpo Top-Down 3/4 (contorno #0A0F22, 2 tons + 1 brilho branco, viseira #7CE8FF)",
+  "generatedAt": "2026-12-14T14:36:27.137Z",
+  "summary": {
+    "webpFiles": 104,
+    "totalWebpKB": 514.93,
+    "legacyPreservedSvgs": 4,
+    "totalPackageWithSvgsKB": 517.74,
+    "budgetLimitKB": 1200
   },
   "audio": {
-    "source": "web-audio-api-synthesized",
-    "license": "original-cc0-equivalent",
-    "file": "src/services/soundEngine.ts",
-    "copyrightCleared": true,
-    "description": "Todos os efeitos sonoros (Chromebook) e loop ambiente espacial do Telão são sintetizados em tempo real via Web Audio API (osciladores e envelopes), com peso de arquivo zero e sem reprodução de áudio protegido por direitos autorais."
-  }
+    "engine": "Web Audio API procedural synthesizer",
+    "externalSamples": [],
+    "copyrightCleared": true
+  },
+  "assets": [
+    {
+      "path": "public/assets/avatars/astronaut-terracota.webp",
+      "category": "avatar",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 2954,
+      "sizeKB": 2.88
+    },
+    {
+      "path": "public/assets/avatars/walk/astronaut-terracota-walk.webp",
+      "category": "avatar-walk",
+      "format": "webp",
+      "width": 512,
+      "height": 128,
+      "sizeBytes": 11300,
+      "sizeKB": 11.04
+    },
+    {
+      "path": "public/assets/avatars/down/astronaut-terracota-down.webp",
+      "category": "avatar-down",
+      "format": "webp",
+      "width": 168,
+      "height": 112,
+      "sizeBytes": 3982,
+      "sizeKB": 3.89
+    },
+    {
+      "path": "public/assets/avatars/ghost/astronaut-terracota-ghost.webp",
+      "category": "avatar-ghost",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 3476,
+      "sizeKB": 3.39
+    },
+    {
+      "path": "public/assets/avatars/astronaut-laranja.webp",
+      "category": "avatar",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 3136,
+      "sizeKB": 3.06
+    },
+    {
+      "path": "public/assets/avatars/walk/astronaut-laranja-walk.webp",
+      "category": "avatar-walk",
+      "format": "webp",
+      "width": 512,
+      "height": 128,
+      "sizeBytes": 12172,
+      "sizeKB": 11.89
+    },
+    {
+      "path": "public/assets/avatars/down/astronaut-laranja-down.webp",
+      "category": "avatar-down",
+      "format": "webp",
+      "width": 168,
+      "height": 112,
+      "sizeBytes": 4190,
+      "sizeKB": 4.09
+    },
+    {
+      "path": "public/assets/avatars/ghost/astronaut-laranja-ghost.webp",
+      "category": "avatar-ghost",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 3672,
+      "sizeKB": 3.59
+    },
+    {
+      "path": "public/assets/avatars/astronaut-ouro.webp",
+      "category": "avatar",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 3284,
+      "sizeKB": 3.21
+    },
+    {
+      "path": "public/assets/avatars/walk/astronaut-ouro-walk.webp",
+      "category": "avatar-walk",
+      "format": "webp",
+      "width": 512,
+      "height": 128,
+      "sizeBytes": 12494,
+      "sizeKB": 12.2
+    },
+    {
+      "path": "public/assets/avatars/down/astronaut-ouro-down.webp",
+      "category": "avatar-down",
+      "format": "webp",
+      "width": 168,
+      "height": 112,
+      "sizeBytes": 4254,
+      "sizeKB": 4.15
+    },
+    {
+      "path": "public/assets/avatars/ghost/astronaut-ouro-ghost.webp",
+      "category": "avatar-ghost",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 3768,
+      "sizeKB": 3.68
+    },
+    {
+      "path": "public/assets/avatars/astronaut-ocre.webp",
+      "category": "avatar",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 3210,
+      "sizeKB": 3.13
+    },
+    {
+      "path": "public/assets/avatars/walk/astronaut-ocre-walk.webp",
+      "category": "avatar-walk",
+      "format": "webp",
+      "width": 512,
+      "height": 128,
+      "sizeBytes": 12426,
+      "sizeKB": 12.13
+    },
+    {
+      "path": "public/assets/avatars/down/astronaut-ocre-down.webp",
+      "category": "avatar-down",
+      "format": "webp",
+      "width": 168,
+      "height": 112,
+      "sizeBytes": 4234,
+      "sizeKB": 4.13
+    },
+    {
+      "path": "public/assets/avatars/ghost/astronaut-ocre-ghost.webp",
+      "category": "avatar-ghost",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 3732,
+      "sizeKB": 3.64
+    },
+    {
+      "path": "public/assets/avatars/astronaut-esmeralda.webp",
+      "category": "avatar",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 3132,
+      "sizeKB": 3.06
+    },
+    {
+      "path": "public/assets/avatars/walk/astronaut-esmeralda-walk.webp",
+      "category": "avatar-walk",
+      "format": "webp",
+      "width": 512,
+      "height": 128,
+      "sizeBytes": 12024,
+      "sizeKB": 11.74
+    },
+    {
+      "path": "public/assets/avatars/down/astronaut-esmeralda-down.webp",
+      "category": "avatar-down",
+      "format": "webp",
+      "width": 168,
+      "height": 112,
+      "sizeBytes": 4168,
+      "sizeKB": 4.07
+    },
+    {
+      "path": "public/assets/avatars/ghost/astronaut-esmeralda-ghost.webp",
+      "category": "avatar-ghost",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 3646,
+      "sizeKB": 3.56
+    },
+    {
+      "path": "public/assets/avatars/astronaut-pinho.webp",
+      "category": "avatar",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 2862,
+      "sizeKB": 2.79
+    },
+    {
+      "path": "public/assets/avatars/walk/astronaut-pinho-walk.webp",
+      "category": "avatar-walk",
+      "format": "webp",
+      "width": 512,
+      "height": 128,
+      "sizeBytes": 11096,
+      "sizeKB": 10.84
+    },
+    {
+      "path": "public/assets/avatars/down/astronaut-pinho-down.webp",
+      "category": "avatar-down",
+      "format": "webp",
+      "width": 168,
+      "height": 112,
+      "sizeBytes": 3950,
+      "sizeKB": 3.86
+    },
+    {
+      "path": "public/assets/avatars/ghost/astronaut-pinho-ghost.webp",
+      "category": "avatar-ghost",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 3452,
+      "sizeKB": 3.37
+    },
+    {
+      "path": "public/assets/avatars/astronaut-ciano.webp",
+      "category": "avatar",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 3158,
+      "sizeKB": 3.08
+    },
+    {
+      "path": "public/assets/avatars/walk/astronaut-ciano-walk.webp",
+      "category": "avatar-walk",
+      "format": "webp",
+      "width": 512,
+      "height": 128,
+      "sizeBytes": 12152,
+      "sizeKB": 11.87
+    },
+    {
+      "path": "public/assets/avatars/down/astronaut-ciano-down.webp",
+      "category": "avatar-down",
+      "format": "webp",
+      "width": 168,
+      "height": 112,
+      "sizeBytes": 4186,
+      "sizeKB": 4.09
+    },
+    {
+      "path": "public/assets/avatars/ghost/astronaut-ciano-ghost.webp",
+      "category": "avatar-ghost",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 3672,
+      "sizeKB": 3.59
+    },
+    {
+      "path": "public/assets/avatars/astronaut-ceu.webp",
+      "category": "avatar",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 3110,
+      "sizeKB": 3.04
+    },
+    {
+      "path": "public/assets/avatars/walk/astronaut-ceu-walk.webp",
+      "category": "avatar-walk",
+      "format": "webp",
+      "width": 512,
+      "height": 128,
+      "sizeBytes": 11736,
+      "sizeKB": 11.46
+    },
+    {
+      "path": "public/assets/avatars/down/astronaut-ceu-down.webp",
+      "category": "avatar-down",
+      "format": "webp",
+      "width": 168,
+      "height": 112,
+      "sizeBytes": 4120,
+      "sizeKB": 4.02
+    },
+    {
+      "path": "public/assets/avatars/ghost/astronaut-ceu-ghost.webp",
+      "category": "avatar-ghost",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 3600,
+      "sizeKB": 3.52
+    },
+    {
+      "path": "public/assets/avatars/astronaut-oceano.webp",
+      "category": "avatar",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 2888,
+      "sizeKB": 2.82
+    },
+    {
+      "path": "public/assets/avatars/walk/astronaut-oceano-walk.webp",
+      "category": "avatar-walk",
+      "format": "webp",
+      "width": 512,
+      "height": 128,
+      "sizeBytes": 10894,
+      "sizeKB": 10.64
+    },
+    {
+      "path": "public/assets/avatars/down/astronaut-oceano-down.webp",
+      "category": "avatar-down",
+      "format": "webp",
+      "width": 168,
+      "height": 112,
+      "sizeBytes": 3924,
+      "sizeKB": 3.83
+    },
+    {
+      "path": "public/assets/avatars/ghost/astronaut-oceano-ghost.webp",
+      "category": "avatar-ghost",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 3446,
+      "sizeKB": 3.37
+    },
+    {
+      "path": "public/assets/avatars/astronaut-ameixa.webp",
+      "category": "avatar",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 2886,
+      "sizeKB": 2.82
+    },
+    {
+      "path": "public/assets/avatars/walk/astronaut-ameixa-walk.webp",
+      "category": "avatar-walk",
+      "format": "webp",
+      "width": 512,
+      "height": 128,
+      "sizeBytes": 10934,
+      "sizeKB": 10.68
+    },
+    {
+      "path": "public/assets/avatars/down/astronaut-ameixa-down.webp",
+      "category": "avatar-down",
+      "format": "webp",
+      "width": 168,
+      "height": 112,
+      "sizeBytes": 3928,
+      "sizeKB": 3.84
+    },
+    {
+      "path": "public/assets/avatars/ghost/astronaut-ameixa-ghost.webp",
+      "category": "avatar-ghost",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 3438,
+      "sizeKB": 3.36
+    },
+    {
+      "path": "public/assets/avatars/astronaut-coral.webp",
+      "category": "avatar",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 2886,
+      "sizeKB": 2.82
+    },
+    {
+      "path": "public/assets/avatars/walk/astronaut-coral-walk.webp",
+      "category": "avatar-walk",
+      "format": "webp",
+      "width": 512,
+      "height": 128,
+      "sizeBytes": 11162,
+      "sizeKB": 10.9
+    },
+    {
+      "path": "public/assets/avatars/down/astronaut-coral-down.webp",
+      "category": "avatar-down",
+      "format": "webp",
+      "width": 168,
+      "height": 112,
+      "sizeBytes": 3958,
+      "sizeKB": 3.87
+    },
+    {
+      "path": "public/assets/avatars/ghost/astronaut-coral-ghost.webp",
+      "category": "avatar-ghost",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 3474,
+      "sizeKB": 3.39
+    },
+    {
+      "path": "public/assets/avatars/astronaut-bronze.webp",
+      "category": "avatar",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 2922,
+      "sizeKB": 2.85
+    },
+    {
+      "path": "public/assets/avatars/walk/astronaut-bronze-walk.webp",
+      "category": "avatar-walk",
+      "format": "webp",
+      "width": 512,
+      "height": 128,
+      "sizeBytes": 11294,
+      "sizeKB": 11.03
+    },
+    {
+      "path": "public/assets/avatars/down/astronaut-bronze-down.webp",
+      "category": "avatar-down",
+      "format": "webp",
+      "width": 168,
+      "height": 112,
+      "sizeBytes": 3980,
+      "sizeKB": 3.89
+    },
+    {
+      "path": "public/assets/avatars/ghost/astronaut-bronze-ghost.webp",
+      "category": "avatar-ghost",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 3478,
+      "sizeKB": 3.4
+    },
+    {
+      "path": "public/assets/avatars/astronaut-grafite.webp",
+      "category": "avatar",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 2462,
+      "sizeKB": 2.4
+    },
+    {
+      "path": "public/assets/avatars/walk/astronaut-grafite-walk.webp",
+      "category": "avatar-walk",
+      "format": "webp",
+      "width": 512,
+      "height": 128,
+      "sizeBytes": 9448,
+      "sizeKB": 9.23
+    },
+    {
+      "path": "public/assets/avatars/down/astronaut-grafite-down.webp",
+      "category": "avatar-down",
+      "format": "webp",
+      "width": 168,
+      "height": 112,
+      "sizeBytes": 3574,
+      "sizeKB": 3.49
+    },
+    {
+      "path": "public/assets/avatars/ghost/astronaut-grafite-ghost.webp",
+      "category": "avatar-ghost",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 3192,
+      "sizeKB": 3.12
+    },
+    {
+      "path": "public/assets/avatars/astronaut-prata.webp",
+      "category": "avatar",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 2742,
+      "sizeKB": 2.68
+    },
+    {
+      "path": "public/assets/avatars/walk/astronaut-prata-walk.webp",
+      "category": "avatar-walk",
+      "format": "webp",
+      "width": 512,
+      "height": 128,
+      "sizeBytes": 10506,
+      "sizeKB": 10.26
+    },
+    {
+      "path": "public/assets/avatars/down/astronaut-prata-down.webp",
+      "category": "avatar-down",
+      "format": "webp",
+      "width": 168,
+      "height": 112,
+      "sizeBytes": 3828,
+      "sizeKB": 3.74
+    },
+    {
+      "path": "public/assets/avatars/ghost/astronaut-prata-ghost.webp",
+      "category": "avatar-ghost",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 3390,
+      "sizeKB": 3.31
+    },
+    {
+      "path": "public/assets/avatars/astronaut-marfim.webp",
+      "category": "avatar",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 2890,
+      "sizeKB": 2.82
+    },
+    {
+      "path": "public/assets/avatars/walk/astronaut-marfim-walk.webp",
+      "category": "avatar-walk",
+      "format": "webp",
+      "width": 512,
+      "height": 128,
+      "sizeBytes": 11168,
+      "sizeKB": 10.91
+    },
+    {
+      "path": "public/assets/avatars/down/astronaut-marfim-down.webp",
+      "category": "avatar-down",
+      "format": "webp",
+      "width": 168,
+      "height": 112,
+      "sizeBytes": 3976,
+      "sizeKB": 3.88
+    },
+    {
+      "path": "public/assets/avatars/ghost/astronaut-marfim-ghost.webp",
+      "category": "avatar-ghost",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 3588,
+      "sizeKB": 3.5
+    },
+    {
+      "path": "public/assets/map/floors/reator.webp",
+      "category": "map-floor",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 1494,
+      "sizeKB": 1.46
+    },
+    {
+      "path": "public/assets/map/floors/motores.webp",
+      "category": "map-floor",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 964,
+      "sizeKB": 0.94
+    },
+    {
+      "path": "public/assets/map/floors/eletrica.webp",
+      "category": "map-floor",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 1614,
+      "sizeKB": 1.58
+    },
+    {
+      "path": "public/assets/map/floors/medbay.webp",
+      "category": "map-floor",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 1026,
+      "sizeKB": 1
+    },
+    {
+      "path": "public/assets/map/floors/cafeteria.webp",
+      "category": "map-floor",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 608,
+      "sizeKB": 0.59
+    },
+    {
+      "path": "public/assets/map/floors/armazem.webp",
+      "category": "map-floor",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 868,
+      "sizeKB": 0.85
+    },
+    {
+      "path": "public/assets/map/floors/comunicacoes.webp",
+      "category": "map-floor",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 710,
+      "sizeKB": 0.69
+    },
+    {
+      "path": "public/assets/map/floors/hangares.webp",
+      "category": "map-floor",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 900,
+      "sizeKB": 0.88
+    },
+    {
+      "path": "public/assets/map/floors/navegacao.webp",
+      "category": "map-floor",
+      "format": "webp",
+      "width": 128,
+      "height": 128,
+      "sizeBytes": 974,
+      "sizeKB": 0.95
+    },
+    {
+      "path": "public/assets/map/props/reator-nucleo.webp",
+      "category": "map-prop",
+      "format": "webp",
+      "width": 64,
+      "height": 96,
+      "sizeBytes": 1752,
+      "sizeKB": 1.71
+    },
+    {
+      "path": "public/assets/map/props/turbina.webp",
+      "category": "map-prop",
+      "format": "webp",
+      "width": 96,
+      "height": 96,
+      "sizeBytes": 2500,
+      "sizeKB": 2.44
+    },
+    {
+      "path": "public/assets/map/props/mesa-redonda.webp",
+      "category": "map-prop",
+      "format": "webp",
+      "width": 128,
+      "height": 80,
+      "sizeBytes": 2420,
+      "sizeKB": 2.36
+    },
+    {
+      "path": "public/assets/map/props/caixote.webp",
+      "category": "map-prop",
+      "format": "webp",
+      "width": 64,
+      "height": 64,
+      "sizeBytes": 1026,
+      "sizeKB": 1
+    },
+    {
+      "path": "public/assets/map/props/pilha-caixotes.webp",
+      "category": "map-prop",
+      "format": "webp",
+      "width": 96,
+      "height": 80,
+      "sizeBytes": 1526,
+      "sizeKB": 1.49
+    },
+    {
+      "path": "public/assets/map/props/quadro-eletrico.webp",
+      "category": "map-prop",
+      "format": "webp",
+      "width": 64,
+      "height": 56,
+      "sizeBytes": 890,
+      "sizeKB": 0.87
+    },
+    {
+      "path": "public/assets/map/props/maca-medica.webp",
+      "category": "map-prop",
+      "format": "webp",
+      "width": 96,
+      "height": 56,
+      "sizeBytes": 1250,
+      "sizeKB": 1.22
+    },
+    {
+      "path": "public/assets/map/props/scanner-chao.webp",
+      "category": "map-prop",
+      "format": "webp",
+      "width": 96,
+      "height": 96,
+      "sizeBytes": 1982,
+      "sizeKB": 1.94
+    },
+    {
+      "path": "public/assets/map/props/console-navegacao.webp",
+      "category": "map-prop",
+      "format": "webp",
+      "width": 96,
+      "height": 64,
+      "sizeBytes": 1812,
+      "sizeKB": 1.77
+    },
+    {
+      "path": "public/assets/map/props/antena-parabolica.webp",
+      "category": "map-prop",
+      "format": "webp",
+      "width": 96,
+      "height": 96,
+      "sizeBytes": 2066,
+      "sizeKB": 2.02
+    },
+    {
+      "path": "public/assets/map/props/nave-auxiliar.webp",
+      "category": "map-prop",
+      "format": "webp",
+      "width": 128,
+      "height": 80,
+      "sizeBytes": 1946,
+      "sizeKB": 1.9
+    },
+    {
+      "path": "public/assets/map/props/terminal-task.webp",
+      "category": "map-prop",
+      "format": "webp",
+      "width": 56,
+      "height": 56,
+      "sizeBytes": 964,
+      "sizeKB": 0.94
+    },
+    {
+      "path": "public/assets/map/props/botao-reuniao.webp",
+      "category": "map-prop",
+      "format": "webp",
+      "width": 64,
+      "height": 64,
+      "sizeBytes": 1458,
+      "sizeKB": 1.42
+    },
+    {
+      "path": "public/assets/map/props/painel-reparo.webp",
+      "category": "map-prop",
+      "format": "webp",
+      "width": 64,
+      "height": 64,
+      "sizeBytes": 1364,
+      "sizeKB": 1.33
+    },
+    {
+      "path": "public/assets/map/skeld-hull.webp",
+      "category": "map-hull",
+      "format": "webp",
+      "width": 1600,
+      "height": 960,
+      "sizeBytes": 20718,
+      "sizeKB": 20.23
+    },
+    {
+      "path": "public/assets/sectors/sector-reator.webp",
+      "category": "sector-icon",
+      "format": "webp",
+      "width": 96,
+      "height": 96,
+      "sizeBytes": 2860,
+      "sizeKB": 2.79
+    },
+    {
+      "path": "public/assets/sectors/sector-motores.webp",
+      "category": "sector-icon",
+      "format": "webp",
+      "width": 96,
+      "height": 96,
+      "sizeBytes": 3060,
+      "sizeKB": 2.99
+    },
+    {
+      "path": "public/assets/sectors/sector-eletrica.webp",
+      "category": "sector-icon",
+      "format": "webp",
+      "width": 96,
+      "height": 96,
+      "sizeBytes": 2710,
+      "sizeKB": 2.65
+    },
+    {
+      "path": "public/assets/sectors/sector-medbay.webp",
+      "category": "sector-icon",
+      "format": "webp",
+      "width": 96,
+      "height": 96,
+      "sizeBytes": 2670,
+      "sizeKB": 2.61
+    },
+    {
+      "path": "public/assets/sectors/sector-cafeteria.webp",
+      "category": "sector-icon",
+      "format": "webp",
+      "width": 96,
+      "height": 96,
+      "sizeBytes": 2818,
+      "sizeKB": 2.75
+    },
+    {
+      "path": "public/assets/sectors/sector-armazem.webp",
+      "category": "sector-icon",
+      "format": "webp",
+      "width": 96,
+      "height": 96,
+      "sizeBytes": 2804,
+      "sizeKB": 2.74
+    },
+    {
+      "path": "public/assets/sectors/sector-comunicacoes.webp",
+      "category": "sector-icon",
+      "format": "webp",
+      "width": 96,
+      "height": 96,
+      "sizeBytes": 2564,
+      "sizeKB": 2.5
+    },
+    {
+      "path": "public/assets/sectors/sector-hangares.webp",
+      "category": "sector-icon",
+      "format": "webp",
+      "width": 96,
+      "height": 96,
+      "sizeBytes": 2770,
+      "sizeKB": 2.71
+    },
+    {
+      "path": "public/assets/sectors/sector-navegacao.webp",
+      "category": "sector-icon",
+      "format": "webp",
+      "width": 96,
+      "height": 96,
+      "sizeBytes": 3236,
+      "sizeKB": 3.16
+    },
+    {
+      "path": "public/assets/effects/emergency-meeting.webp",
+      "category": "effect",
+      "format": "webp",
+      "width": 640,
+      "height": 360,
+      "sizeBytes": 10776,
+      "sizeKB": 10.52
+    },
+    {
+      "path": "public/assets/effects/elimination-effect.webp",
+      "category": "effect",
+      "format": "webp",
+      "width": 640,
+      "height": 360,
+      "sizeBytes": 18198,
+      "sizeKB": 17.77
+    },
+    {
+      "path": "public/assets/effects/sabotage-alert.webp",
+      "category": "effect",
+      "format": "webp",
+      "width": 640,
+      "height": 360,
+      "sizeBytes": 9340,
+      "sizeKB": 9.12
+    },
+    {
+      "path": "public/assets/effects/emergency-overlay.webp",
+      "category": "effect-overlay",
+      "format": "webp",
+      "width": 1280,
+      "height": 720,
+      "sizeBytes": 13888,
+      "sizeKB": 13.56
+    },
+    {
+      "path": "public/assets/effects/repair-wires.webp",
+      "category": "effect-minigame",
+      "format": "webp",
+      "width": 640,
+      "height": 400,
+      "sizeBytes": 7364,
+      "sizeKB": 7.19
+    },
+    {
+      "path": "public/assets/effects/repair-sequence.webp",
+      "category": "effect-minigame",
+      "format": "webp",
+      "width": 640,
+      "height": 400,
+      "sizeBytes": 6276,
+      "sizeKB": 6.13
+    },
+    {
+      "path": "public/assets/roles/role-crewmate.webp",
+      "category": "role-card",
+      "format": "webp",
+      "width": 512,
+      "height": 320,
+      "sizeBytes": 11256,
+      "sizeKB": 10.99
+    },
+    {
+      "path": "public/assets/roles/role-impostor.webp",
+      "category": "role-card",
+      "format": "webp",
+      "width": 512,
+      "height": 320,
+      "sizeBytes": 11040,
+      "sizeKB": 10.78
+    },
+    {
+      "path": "public/assets/roles/role-ghost.webp",
+      "category": "role-card",
+      "format": "webp",
+      "width": 512,
+      "height": 320,
+      "sizeBytes": 7666,
+      "sizeKB": 7.49
+    },
+    {
+      "path": "public/assets/backgrounds/space-bg.webp",
+      "category": "background",
+      "format": "webp",
+      "width": 1920,
+      "height": 1080,
+      "sizeBytes": 11898,
+      "sizeKB": 11.62
+    },
+    {
+      "path": "public/assets/brand/logo-skeld.webp",
+      "category": "brand",
+      "format": "webp",
+      "width": 512,
+      "height": 256,
+      "sizeBytes": 12660,
+      "sizeKB": 12.36
+    }
+  ]
 }

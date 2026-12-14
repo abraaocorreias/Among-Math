@@ -111,6 +111,22 @@ flowchart LR
 
 ---
 
+## 4.1 Atualização Etapas 1–5 (estabilidade + desafios rápidos) — mensagens Realtime **não aumentam**
+
+| Fluxo novo / alterado | Mecanismo | Msgs Realtime | Observação |
+| :--- | :--- | :---: | :--- |
+| Relógio da sala (`tick_room_phase`) | RPC HTTP; **1 líder por sala** (menor `playerId` no Presence) a cada 15–20 s, demais a cada 90–120 s; sem Presence: 20–30 s | `0` | A RPC devolve `changed:false` sem travar `rooms` quando nada venceu; só gera `postgres_changes` quando muda de fase (igual a antes) |
+| Atualização do snapshot após evento | `createCoalescedRunner`: debounce 250 ms + jitter 0–600 ms, 1 busca em voo, respostas antigas descartadas (`createLatestOnlyGate`) | `0` | Evita que 12 alunos busquem o snapshot no mesmo milissegundo após cada evento crítico |
+| Reconexão do canal | `subscribeResilientChannel`: remove o canal antigo e reassina com backoff 4–30 s ± 20%; resync único ao voltar | `~1 join` por queda | Sem "abrir e fechar tela"; respeita o limite de `100 joins/s` mesmo com o Wi-Fi da escola caindo para todos |
+| Estação de Potência & Raiz | `request_quick_challenge` + `answer_quick_challenge` (HTTP) | `0` | Realtime só quando a Barra de Tasks sobe 1 bloco (máx. 6 por partida) |
+| Recarga da eliminação / liberação da sabotagem | Mesmas 2 RPCs (HTTP) | `0` | Cargas e liberação ficam em `player_secrets`, **sem** Realtime publicado e **sem** Presence/Broadcast — nada vaza para tripulantes nem para o Telão |
+| Pausa anti-chute (4–6 s) e dica | Calculada no servidor, exibida no cliente com o relógio do servidor | `0` | Também reduz o número de RPCs por aluno (sem chute em sequência) |
+| Cantinho Pedagógico por tema (`0009`) | Mesma leitura agregada do Telão | `0` extra | Recargas do Impostor (`quick:imp:*`) só entram após o fim da partida |
+
+> **Resultado:** a projeção de `~41 aulas/mês` (Modo Andar padrão) e o pico de `~48 msg/s` da seção 3 continuam válidos; o ganho real das Etapas 1–5 está no **Postgres Nano** (menos *locks* e ~85% menos RPCs de relógio), não no orçamento de mensagens.
+
+---
+
 ## 5. Referências Estudadas
 
 - **Código-fonte local analisado:**

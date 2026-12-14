@@ -5,6 +5,9 @@ import {
   MatchRoomState,
   PlayerRole,
   PlayerSecret,
+  QuickChallenge,
+  QuickChallengeAnswerResult,
+  QuickChallengePurpose,
   RoomConfig,
   RoomSectorId,
   SabotageId,
@@ -180,7 +183,7 @@ export async function validateRemoteTaskStep(
 export async function attemptRemoteElimination(
   roomId: string,
   targetPlayerId: string,
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; error?: string; needsRecharge?: boolean; killCharges?: number }> {
   const client = getSupabaseClient();
   const { data, error } = await client.rpc('attempt_elimination', {
     p_room_id: roomId,
@@ -188,14 +191,48 @@ export async function attemptRemoteElimination(
     p_idempotency_key: newIdempotencyKey(),
   });
   if (error) return { ok: false, error: error.message };
-  return data as { ok: boolean; error?: string };
+  return data as { ok: boolean; error?: string; needsRecharge?: boolean; killCharges?: number };
+}
+
+/** Pede (ou reaproveita) um desafio rápido. Nunca recebe gabarito nem dica. */
+export async function requestQuickChallenge(
+  roomId: string,
+  purpose: QuickChallengePurpose,
+  taskId: string | null = null,
+): Promise<{ ok: true; challenge: QuickChallenge } | { ok: false; error: string; locked?: boolean; lockedUntil?: number }> {
+  const client = getSupabaseClient();
+  const { data, error } = await client.rpc('request_quick_challenge', {
+    p_room_id: roomId,
+    p_purpose: purpose,
+    p_task_id: taskId,
+  });
+  if (error) return { ok: false, error: error.message };
+  const res = data as (QuickChallenge & { ok: boolean }) | { ok: false; error: string; locked?: boolean; lockedUntil?: number };
+  if (!res.ok) return res as { ok: false; error: string; locked?: boolean; lockedUntil?: number };
+  const { ok: _ok, ...challenge } = res as QuickChallenge & { ok: boolean };
+  return { ok: true, challenge };
+}
+
+/** Envia a resposta; o servidor corrige, aplica pausa/dica ou concede carga/desbloqueio. */
+export async function answerQuickChallenge(
+  challengeId: string,
+  answer: { value: string } | { pairs: Record<string, string> },
+): Promise<QuickChallengeAnswerResult> {
+  const client = getSupabaseClient();
+  const { data, error } = await client.rpc('answer_quick_challenge', {
+    p_challenge_id: challengeId,
+    p_answer: answer,
+    p_idempotency_key: newIdempotencyKey(),
+  });
+  if (error) return { ok: false, error: error.message };
+  return data as QuickChallengeAnswerResult;
 }
 
 export async function triggerRemoteSabotage(
   roomId: string,
   sabotageId: SabotageId,
   payload: Record<string, unknown>,
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; error?: string; needsUnlock?: boolean }> {
   const client = getSupabaseClient();
   const { data, error } = await client.rpc('trigger_sabotage', {
     p_room_id: roomId,
@@ -204,7 +241,7 @@ export async function triggerRemoteSabotage(
     p_idempotency_key: newIdempotencyKey(),
   });
   if (error) return { ok: false, error: error.message };
-  return data as { ok: boolean; error?: string };
+  return data as { ok: boolean; error?: string; needsUnlock?: boolean };
 }
 
 export async function resolveRemoteSabotageStep(

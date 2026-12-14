@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  MAX_KILL_CHARGES,
   MAX_PLAYERS_HARD,
   MIN_PLAYERS_HARD,
   checkVictory,
@@ -7,6 +8,10 @@ import {
   getDefaultImpostorCount,
   getPlayerCountStatus,
   tallyVotes,
+  applyQuickChallengeOutcome,
+  isAnswerLocked,
+  wrongAnswerLockSeconds,
+  type QuickOutcomeSecret,
 } from '../engine/rules';
 import { PlayerPublic, PlayerSecret } from '../types/game';
 
@@ -93,5 +98,36 @@ describe('Regras de equilíbrio, capacidade e vitória', () => {
     const skipped = tallyVotes({ p1: 'skip', p2: 'skip', p3: 'skip', p4: 'p1' }, alive);
     expect(skipped.ejectedPlayerId).toBeNull();
     expect(skipped.isSkipMajority).toBe(true);
+  });
+});
+
+describe('Regras do Impostor e anti-chute (espelho da 0007)', () => {
+  it('pausa após erro: 4s no 1º erro seguido, 6s a partir do 2º', () => {
+    expect(wrongAnswerLockSeconds(0)).toBe(4);
+    expect(wrongAnswerLockSeconds(1)).toBe(6);
+    expect(wrongAnswerLockSeconds(5)).toBe(6);
+  });
+
+  it('acerto recarrega 1 carga com teto 1; erro trava e acumula sequência', () => {
+    const now = 1_000_000;
+    let s: QuickOutcomeSecret = applyQuickChallengeOutcome<QuickOutcomeSecret>({ killCharges: 0, wrongStreak: 0 }, 'kill_recharge', false, now);
+    expect(s.killCharges).toBe(0);
+    expect(s.wrongStreak).toBe(1);
+    expect(s.answerLockedUntil).toBe(now + 4000);
+    expect(isAnswerLocked(s, now + 3999)).toBe(true);
+    expect(isAnswerLocked(s, now + 4000)).toBe(false);
+    s = applyQuickChallengeOutcome(s, 'kill_recharge', false, now + 5000);
+    expect(s.answerLockedUntil).toBe(now + 5000 + 6000);
+    s = applyQuickChallengeOutcome(s, 'kill_recharge', true, now + 20_000);
+    expect(s.killCharges).toBe(1);
+    expect(s.wrongStreak).toBe(0);
+    s = applyQuickChallengeOutcome(s, 'kill_recharge', true, now + 30_000);
+    expect(s.killCharges).toBe(MAX_KILL_CHARGES);
+  });
+
+  it('desafio de sabotagem libera a sabotagem sem mexer nas cargas', () => {
+    const s = applyQuickChallengeOutcome({ killCharges: 0, sabotageUnlocked: false }, 'sabotage_unlock', true, 0);
+    expect(s.sabotageUnlocked).toBe(true);
+    expect(s.killCharges).toBe(0);
   });
 });

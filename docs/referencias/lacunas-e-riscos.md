@@ -52,7 +52,7 @@ O protótipo assíncrono em rede estará sujeito a colisões simultâneas que n�
 ### 2.4 Pausa Automática após 7 Dias de Inatividade (Supabase Free)
 - **O risco:** Durante férias escolares, recessos ou semanas sem uso do jogo, o Supabase Free pausa automaticamente o projeto após `7 dias` sem atividade. Na manhã da aula, o professor encontra erro `503` / projeto pausado (a restauração manual no painel pode levar vários minutos).
 - **Mitigações:**
-  1. **Keep-alive automatizado:** configurar um job agendado externo leve (ex.: GitHub Actions `cron` a cada 3 dias) executando uma consulta mínima de leitura (`GET /rest/v1/healthcheck?select=id&limit=1`) com a chave pública `anon` (sem expor dados nem chave administrativa secreta).
+  1. **Keep-alive automatizado:** configurar um job agendado externo leve (implementado: GitHub Actions `cron` ~6×/semana, com Auth + RPC `keepalive_ping` + leitura REST) executando uma consulta mínima de leitura (`GET /rest/v1/healthcheck?select=id&limit=1`) com a chave pública `anon` (sem expor dados nem chave administrativa secreta).
   2. **Indicador pré-aula no Painel do Professor:** exibir status da conexão com o backend ("Online" vs. "Despertando/Indisponível") já ao abrir a tela inicial antes dos alunos entrarem.
   3. **Fallback preservado:** manter `localMatchEngine.ts` intacto para demonstração/Telão guiado caso a internet da escola caia por completo no dia da aula.
 
@@ -113,7 +113,7 @@ flowchart LR
   - Inspecionar frames WebSocket no DevTools durante 1 partida simulada de 12 jogadores: confirmar zero mensagens Realtime por tecla digitada em tasks, zero vazamento de `role` no payload Realtime e média `< 450` publicações por sala/partida.
 
 ### Passo 3.5 — Cliente de Reconexão, *Clock Offset*, Debounce e Keep-Alive Free Tier
-- **Escopo:** criar adaptador de rede no frontend (mantendo `localMatchEngine.ts` como modo offline/demo), calcular `clockOffset` no handshake, escutar eventos `visibilitychange` e `online` para ressincronização automática, aplicar debounce de `600 ms` em movimentos, enviar `TaskAttemptLog` em lote e configurar workflow cron a cada 3 dias consultando `healthcheck` para impedir a pausa de 7 dias do Supabase Free.
+- **Escopo:** criar adaptador de rede no frontend (mantendo `localMatchEngine.ts` como modo offline/demo), calcular `clockOffset` no handshake, escutar eventos `visibilitychange` e `online` para ressincronização automática, aplicar debounce de `600 ms` em movimentos, enviar `TaskAttemptLog` em lote e configurar workflow cron (hoje ~6×/semana) consultando `healthcheck` para impedir a pausa de 7 dias do Supabase Free.
 - **Checkpoint verificável:**
   - Simular modo offline por 15s no DevTools durante `playing` e restaurar rede: o cliente exibe aviso transitório de reconexão e ressincroniza fase/timers sem erro de estado; workflow de keep-alive executa com HTTP `200`.
 

@@ -13,6 +13,8 @@ import {
   SabotageState,
   TaskDefinition,
 } from '../types/game';
+import { getSuitColor } from '../data/suitColors';
+import { getEmergencyPanels } from '../game/emergency';
 
 interface SkeldMapProps {
   currentSectorId: RoomSectorId;
@@ -22,6 +24,10 @@ interface SkeldMapProps {
   pendingTaskSectors: Set<RoomSectorId>;
   tasksInSectorMap: Record<RoomSectorId, TaskDefinition[]>;
   onMoveToSector: (sectorId: RoomSectorId) => void;
+  /** Setor da próxima task sugerida (farol pulsante). */
+  nextTaskSectorId?: RoomSectorId | null;
+  /** Próximo corredor no caminho mais curto até ela. */
+  nextStepSectorId?: RoomSectorId | null;
 }
 
 export function SkeldMap({
@@ -30,8 +36,13 @@ export function SkeldMap({
   bodies,
   activeSabotage,
   pendingTaskSectors,
+  nextTaskSectorId = null,
+  nextStepSectorId = null,
   onMoveToSector,
 }: SkeldMapProps) {
+  const emergencySectors = getEmergencyPanels(activeSabotage)
+    .filter((p) => !p.done)
+    .map((p) => p.sectorId);
   return (
     <div className="card">
       <div className="card-header">
@@ -117,9 +128,7 @@ export function SkeldMap({
             !isCurrent && areSectorsAdjacent(currentSectorId, sector.id);
           const hasPendingTask = pendingTaskSectors.has(sector.id);
           const isSabotaged =
-            activeSabotage &&
-            !activeSabotage.resolved &&
-            activeSabotage.sectorId === sector.id;
+            emergencySectors.includes(sector.id);
           const sectorBodies = bodies.filter((b) => b.sectorId === sector.id);
           const sectorPlayers = players.filter(
             (p) => p.sectorId === sector.id && p.status === 'alive',
@@ -163,6 +172,21 @@ export function SkeldMap({
                 stroke={stroke}
                 strokeWidth={isCurrent || isSabotaged ? 4 : 2.5}
               />
+              {nextTaskSectorId === sector.id && !isCurrent && (
+                <rect
+                  className="neon-pulse"
+                  x={sector.x - 5}
+                  y={sector.y - 5}
+                  width={sector.width + 10}
+                  height={sector.height + 10}
+                  rx="18"
+                  fill="none"
+                  stroke="#22FF88"
+                  strokeWidth={4}
+                  strokeDasharray="10 6"
+                  aria-label="Próxima task"
+                />
+              )}
               <rect
                 x={sector.x + 2}
                 y={sector.y + 2}
@@ -210,9 +234,20 @@ export function SkeldMap({
                   fontSize="10.5"
                   fontWeight="800"
                 >
-                  {isSabotaged ? 'SABOTAGEM!' : 'TRIPULANTE CAÍDO'}
+                  {isSabotaged ? 'EMERGÊNCIA! REPARE' : 'TRIPULANTE CAÍDO'}
                 </text>
               )}
+
+              {/* Corpos caídos (desenho próprio, na cor do traje) */}
+              {sectorBodies.slice(0, 2).map((b, i) => (
+                <BodyGlyph
+                  key={b.id}
+                  x={sector.x + sector.width - 44 - i * 40}
+                  y={sector.y + sector.height - 22}
+                  color={getSuitColor(b.victimSuitColorId).hex}
+                  label={b.victimName}
+                />
+              ))}
 
               {/* Sprites reais dos astronautas presentes no setor */}
               {sectorPlayers.slice(0, 6).map((pl, idx) => {
@@ -259,14 +294,13 @@ export function SkeldMap({
             const meta = SKELD_SECTORS[neighborId];
             const hasTask = pendingTaskSectors.has(neighborId);
             const hasSabotage =
-              activeSabotage &&
-              !activeSabotage.resolved &&
-              activeSabotage.sectorId === neighborId;
+              emergencySectors.includes(neighborId);
             return (
               <button
                 key={neighborId}
                 type="button"
-                className={`btn btn-sm ${hasSabotage ? 'btn-danger neon-pulse' : ''}`}
+                className={`btn btn-sm ${hasSabotage ? 'btn-danger neon-pulse' : neighborId === nextStepSectorId ? 'btn-success' : ''}`}
+                aria-label={neighborId === nextStepSectorId ? `${meta.name} (rota para a próxima task)` : undefined}
                 onClick={() => onMoveToSector(neighborId)}
               >
                 {hasSabotage ? (
@@ -290,3 +324,19 @@ export function SkeldMap({
     </div>
   );
 }
+
+/** Tripulante caído (versão SVG do sprite do Modo Andar) com anel de alerta. */
+function BodyGlyph({ x, y, color, label }: { x: number; y: number; color: string; label: string }) {
+  return (
+    <g transform={`translate(${x} ${y})`} aria-label={`Corpo de ${label}`}>
+      <circle cx={0} cy={0} r={17} fill="none" stroke="#FF2E54" strokeWidth={2} strokeDasharray="5 4" />
+      <ellipse cx={1} cy={8} rx={16} ry={3.5} fill="rgba(0,0,0,0.4)" />
+      <rect x={-16} y={-1} width={10} height={5} rx={2.5} fill={color} opacity={0.75} />
+      <rect x={-10} y={-7} width={23} height={13} rx={6.5} fill={color} stroke="#0A0F22" strokeWidth={1.8} />
+      <ellipse cx={9} cy={-2} rx={5.5} ry={4} fill="#9FE8FF" stroke="#0A0F22" strokeWidth={1.4} />
+      <path d="M6.5 -4 l2.5 2.5 M9 -4 l-2.5 2.5 M10.5 -4 l2.5 2.5 M13 -4 l-2.5 2.5" stroke="#0A0F22" strokeWidth={1.1} />
+      <title>{`Corpo de ${label} — vá até o setor e reporte`}</title>
+    </g>
+  );
+}
+

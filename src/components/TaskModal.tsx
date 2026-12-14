@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { AlertTriangle, CheckCircle2, ShieldAlert, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { AlertTriangle, CheckCircle2, Lightbulb, ShieldAlert, X } from 'lucide-react';
 import { GAME_ASSETS } from '../data/assets';
 import {
   ErrorCategory,
@@ -35,6 +35,8 @@ interface TaskModalProps {
   ) => void;
   onComplete: (finalPayload?: Record<string, unknown>) => void;
   onClose: () => void;
+  /** Relógio (ms) usado para a pausa anti-chute; padrão Date.now. */
+  getNowMs?: () => number;
 }
 
 export function TaskModal({
@@ -47,6 +49,7 @@ export function TaskModal({
   onAttemptError,
   onComplete,
   onClose,
+  getNowMs = Date.now,
 }: TaskModalProps) {
   const [fuelA, setFuelA] = useState('');
   const [fuelB, setFuelB] = useState('');
@@ -65,6 +68,42 @@ export function TaskModal({
     tone: 'warning' | 'danger' | 'success';
     text: string;
   } | null>(null);
+
+  // Pausa anti-chute (4–6 s) após erro, com dica construtiva — espelha o servidor (0007)
+  const [lock, setLock] = useState<{ until: number; total: number; hint: string } | null>(null);
+  const [lockNow, setLockNow] = useState(() => getNowMs());
+  useEffect(() => {
+    if (!lock) return;
+    const id = window.setInterval(() => {
+      const n = getNowMs();
+      setLockNow(n);
+      if (n >= lock.until) setLock(null);
+    }, 200);
+    return () => window.clearInterval(id);
+  }, [lock, getNowMs]);
+  const lockRemaining = lock ? Math.max(0, Math.ceil((lock.until - lockNow) / 1000)) : 0;
+
+  async function validateTask(
+    taskId: string,
+    step: string,
+    payload: Record<string, unknown>,
+  ): Promise<StepValidationResult> {
+    if (lock && getNowMs() < lock.until) {
+      return { ok: false, locked: true, message: 'Leia a dica: o painel libera em instantes.' };
+    }
+    const res = await onValidateTaskStep(taskId, step, payload);
+    if (!res.ok && (res.lockSeconds || res.locked)) {
+      const now = getNowMs();
+      const until = res.lockedUntil ?? now + (res.lockSeconds ?? 4) * 1000;
+      setLockNow(now);
+      setLock({
+        until,
+        total: res.lockSeconds ?? Math.max(1, Math.ceil((until - now) / 1000)),
+        hint: res.locked ? lock?.hint ?? res.message : res.message,
+      });
+    }
+    return res;
+  }
 
   if (sabotage) {
     const mode = isImpostorSabotageTrigger ? 'trigger' : 'resolve';
@@ -207,7 +246,7 @@ export function TaskModal({
               e.preventDefault();
               setIsVerifying(true);
               try {
-                const res = await onValidateTaskStep(task.id, 'fuel_submit', {
+                const res = await validateTask(task.id, 'fuel_submit', {
                   waterA: fuelA,
                   waterB: fuelB,
                 });
@@ -240,7 +279,7 @@ export function TaskModal({
                   placeholder="Ex.: água em galões"
                   value={fuelA}
                   onChange={(e) => setFuelA(e.target.value)}
-                  disabled={isVerifying}
+                  disabled={isVerifying || lockRemaining > 0}
                 />
               </div>
               <div className="field">
@@ -254,11 +293,11 @@ export function TaskModal({
                   placeholder="Ex.: água em galões"
                   value={fuelB}
                   onChange={(e) => setFuelB(e.target.value)}
-                  disabled={isVerifying}
+                  disabled={isVerifying || lockRemaining > 0}
                 />
               </div>
             </div>
-            <button type="submit" className="btn btn-success" disabled={isVerifying}>
+            <button type="submit" className="btn btn-success" disabled={isVerifying || lockRemaining > 0}>
               <CheckCircle2 size={16} /> {isVerifying ? 'Verificando...' : 'Misturar Combustível'}
             </button>
           </form>
@@ -278,7 +317,7 @@ export function TaskModal({
             onSubmit={async () => {
               setIsVerifying(true);
               try {
-                const res = await onValidateTaskStep(task.id, 'triage_submit', {
+                const res = await validateTask(task.id, 'triage_submit', {
                   verdict,
                   justificationId: justId,
                 });
@@ -306,7 +345,7 @@ export function TaskModal({
                     e.preventDefault();
                     setIsVerifying(true);
                     try {
-                      const res = await onValidateTaskStep(task.id, 'warehouse_stage_a', {
+                      const res = await validateTask(task.id, 'warehouse_stage_a', {
                         factor: warehouseFactor,
                         pilhas: warehousePilhas,
                       });
@@ -351,7 +390,7 @@ export function TaskModal({
                         placeholder="Fator (ex.: 3)"
                         value={warehouseFactor}
                         onChange={(e) => setWarehouseFactor(e.target.value)}
-                        disabled={isVerifying}
+                        disabled={isVerifying || lockRemaining > 0}
                       />
                     </div>
                     <div className="field">
@@ -363,11 +402,11 @@ export function TaskModal({
                         placeholder="Resultado"
                         value={warehousePilhas}
                         onChange={(e) => setWarehousePilhas(e.target.value)}
-                        disabled={isVerifying}
+                        disabled={isVerifying || lockRemaining > 0}
                       />
                     </div>
                   </div>
-                  <button type="submit" className="btn btn-primary" disabled={isVerifying}>
+                  <button type="submit" className="btn btn-primary" disabled={isVerifying || lockRemaining > 0}>
                     {isVerifying ? 'Verificando...' : 'Concluir Fase 1 e Abrir Painel 2×2'}
                   </button>
                 </form>
@@ -380,7 +419,7 @@ export function TaskModal({
                   <CalibrationPanel2x2
                     spec={task.panelSpec}
                     onValidateStep={(step, payload) =>
-                      onValidateTaskStep(task.id, step, payload)
+                      validateTask(task.id, step, payload)
                     }
                     onAttemptError={(cat, sc) => onAttemptError(task.id, cat, sc)}
                     onSolved={() => onComplete()}
@@ -394,7 +433,7 @@ export function TaskModal({
           <CalibrationPanel2x2
             spec={task.panelSpec}
             onValidateStep={(step, payload) =>
-              onValidateTaskStep(task.id, step, payload)
+              validateTask(task.id, step, payload)
             }
             onAttemptError={(cat, sc) => onAttemptError(task.id, cat, sc)}
             onSolved={() => onComplete()}
@@ -407,7 +446,7 @@ export function TaskModal({
             <CalibrationPanel2x2
               spec={task.panelSpec}
               onValidateStep={(step, payload) =>
-                onValidateTaskStep(task.id, step, payload)
+                validateTask(task.id, step, payload)
               }
               onAttemptError={(cat, sc) => onAttemptError(task.id, cat, sc)}
               onSolved={() => onComplete()}
@@ -423,7 +462,7 @@ export function TaskModal({
               <CalibrationPanel2x2
                 spec={task.panelSpec}
                 onValidateStep={(step, payload) =>
-                  onValidateTaskStep(task.id, step, payload)
+                  validateTask(task.id, step, payload)
                 }
                 onAttemptError={(cat, sc) => onAttemptError(task.id, cat, sc)}
                 onSolved={() => onComplete()}
@@ -463,7 +502,7 @@ export function TaskModal({
                         e.preventDefault();
                         setIsVerifying(true);
                         try {
-                          const res = await onValidateTaskStep(task.id, 'medbay_scan1', {
+                          const res = await validateTask(task.id, 'medbay_scan1', {
                             valA: scan1A,
                             valB: scan1B,
                           });
@@ -491,7 +530,7 @@ export function TaskModal({
                             placeholder="Cristais de O₂"
                             value={scan1A}
                             onChange={(e) => setScan1A(e.target.value)}
-                            disabled={isVerifying}
+                            disabled={isVerifying || lockRemaining > 0}
                           />
                         </div>
                         <div className="field">
@@ -505,11 +544,11 @@ export function TaskModal({
                             placeholder="Cristais de O₂"
                             value={scan1B}
                             onChange={(e) => setScan1B(e.target.value)}
-                            disabled={isVerifying}
+                            disabled={isVerifying || lockRemaining > 0}
                           />
                         </div>
                       </div>
-                      <button type="submit" className="btn btn-primary" disabled={isVerifying}>
+                      <button type="submit" className="btn btn-primary" disabled={isVerifying || lockRemaining > 0}>
                         {isVerifying ? 'Verificando...' : 'Validar Scan 1 e Avançar'}
                       </button>
                     </form>
@@ -523,7 +562,7 @@ export function TaskModal({
                       <CalibrationPanel2x2
                         spec={currentScan.panelSpec}
                         onValidateStep={(step, payload) =>
-                          onValidateTaskStep(task.id, step, {
+                          validateTask(task.id, step, {
                             ...payload,
                             scanIndex: medbayStep,
                           })
@@ -546,7 +585,27 @@ export function TaskModal({
           </div>
         )}
 
-        {localMsg && (
+        {lock && lockRemaining > 0 && (
+          <div className="task-lock-overlay" role="status" aria-live="polite">
+            <svg className="qc-ring" viewBox="0 0 64 64" aria-hidden="true">
+              <circle cx="32" cy="32" r="27" className="qc-ring-track" />
+              <circle
+                cx="32"
+                cy="32"
+                r="27"
+                className="qc-ring-progress"
+                strokeDasharray={2 * Math.PI * 27}
+                strokeDashoffset={2 * Math.PI * 27 * (1 - lockRemaining / Math.max(1, lock.total))}
+              />
+              <text x="32" y="38" textAnchor="middle" className="qc-ring-text">{lockRemaining}</text>
+            </svg>
+            <p className="qc-hint" style={{ flex: 1 }}>
+              <Lightbulb size={16} aria-hidden="true" /> {lock.hint}
+            </p>
+          </div>
+        )}
+
+        {localMsg && !(lock && lockRemaining > 0) && (
           <div className={`alert-banner ${localMsg.tone}`} style={{ marginTop: 12 }}>
             <AlertTriangle size={18} style={{ flexShrink: 0 }} />
             <span>{localMsg.text}</span>

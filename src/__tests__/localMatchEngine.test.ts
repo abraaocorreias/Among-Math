@@ -14,7 +14,9 @@ import {
   sendMeetingChat,
   startMatch,
   startMeeting,
+  triggerSabotage,
   updateRoomConfig,
+  applyQuickChallengeResultLocal,
 } from '../engine/localMatchEngine';
 
 describe('Motor local de múltiplas salas e regras de partida', () => {
@@ -125,5 +127,51 @@ describe('Motor local de múltiplas salas e regras de partida', () => {
 
     room = resumeAfterEjection(room, baseTime + 36_000);
     expect(room.phase).toBe('playing');
+  });
+
+  it('Impostor: 1ª eliminação livre, 2ª exige desafio; sabotagem exige desafio acertado', () => {
+    const t0 = 1_700_000_000_000;
+    const hub = createInitialHubState();
+    let room = hub.rooms[hub.roomOrder[0]];
+    room = populateDemoPlayers(room, 8).state!;
+    room = updateRoomConfig(room, { missionModule: 'aula1', impostorCount: 1 }).state!;
+    room = startMatch(room, t0).state!;
+    room = finishRoleReveal(room);
+    const imp = room.players.find((p) => room.secrets[p.id].role === 'impostor')!;
+    const crew = room.players.filter((p) => room.secrets[p.id].role === 'crewmate');
+    expect(room.secrets[imp.id].killCharges).toBe(1);
+
+    for (const p of [imp, crew[0], crew[1]]) {
+      room = movePlayerToSector(room, p.id, 'motores').state!;
+    }
+    const k1 = attemptElimination(room, imp.id, crew[0].id, t0 + 30_000);
+    expect(k1.ok).toBe(true);
+    room = k1.state!;
+    expect(room.secrets[imp.id].killCharges).toBe(0);
+
+    // Cooldown já passou, mas sem carga: travado com a mensagem pedagógica
+    const k2 = attemptElimination(room, imp.id, crew[1].id, t0 + 120_000);
+    expect(k2.ok).toBe(false);
+    expect(k2.error).toMatch(/Responda 1 desafio rápido para recarregar eliminação/);
+
+    // Tripulante não pode recarregar
+    expect(applyQuickChallengeResultLocal(room, crew[1].id, 'kill_recharge', true, t0 + 121_000).ok).toBe(false);
+
+    // Erro: pausa de 4s; durante a pausa nem resposta certa é aceita
+    room = applyQuickChallengeResultLocal(room, imp.id, 'kill_recharge', false, t0 + 121_000).state!;
+    expect(applyQuickChallengeResultLocal(room, imp.id, 'kill_recharge', true, t0 + 123_000).ok).toBe(false);
+    room = applyQuickChallengeResultLocal(room, imp.id, 'kill_recharge', true, t0 + 126_000).state!;
+    expect(room.secrets[imp.id].killCharges).toBe(1);
+    const k3 = attemptElimination(room, imp.id, crew[1].id, t0 + 127_000);
+    expect(k3.ok).toBe(true);
+    room = k3.state!;
+
+    // Sabotagem: bloqueada até acertar; desbloqueio consumido no uso
+    const s1 = triggerSabotage(room, imp.id, 'sabotage_eletrica', t0 + 128_000);
+    expect(s1.ok).toBe(false);
+    room = applyQuickChallengeResultLocal(room, imp.id, 'sabotage_unlock', true, t0 + 129_000).state!;
+    const s2 = triggerSabotage(room, imp.id, 'sabotage_eletrica', t0 + 130_000);
+    expect(s2.ok).toBe(true);
+    expect(s2.state!.secrets[imp.id].sabotageUnlocked).toBe(false);
   });
 });

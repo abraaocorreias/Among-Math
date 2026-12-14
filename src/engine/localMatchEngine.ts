@@ -11,6 +11,7 @@ import {
   MatchRoomState,
   PlayerPublic,
   PlayerSecret,
+  QuickChallengePurpose,
   RoomConfig,
   RoomSectorId,
   SabotageId,
@@ -18,7 +19,11 @@ import {
 } from '../types/game';
 import {
   CHAT_RATE_LIMIT_MS,
+  INITIAL_KILL_CHARGES,
   INITIAL_KILL_IMMUNITY_MS,
+  RECHARGE_PROMPT_TEXT,
+  applyQuickChallengeOutcome,
+  isAnswerLocked,
   MAX_PLAYERS_HARD,
   MAX_ROOMS,
   MIN_PLAYERS_HARD,
@@ -27,6 +32,7 @@ import {
   getDefaultImpostorCount,
   tallyVotes,
 } from './rules';
+import { EmergencyPanelId, getEmergencyPanels, isValidReflexPayload } from '../game/emergency';
 
 export interface EngineResult<T = MatchRoomState> {
   ok: boolean;
@@ -344,6 +350,10 @@ export function startMatch(
       lastKillAt: null,
       lastSabotageAt: null,
       lastChatAt: null,
+      killCharges: INITIAL_KILL_CHARGES,
+      sabotageUnlocked: false,
+      answerLockedUntil: null,
+      wrongStreak: 0,
     };
     return {
       ...p,
@@ -609,13 +619,21 @@ export function attemptElimination(
       };
     }
   }
+  // 1ª eliminação liberada; da 2ª em diante exige 1 desafio rápido acertado (espelho da 0007)
+  if ((impSecret.killCharges ?? INITIAL_KILL_CHARGES) < 1) {
+    return { ok: false, error: `${RECHARGE_PROMPT_TEXT}.` };
+  }
 
   const nextPlayers = room.players.map((p) =>
     p.id === targetId ? { ...p, status: 'ghost' as const } : p,
   );
   const nextSecrets: Record<string, PlayerSecret> = {
     ...room.secrets,
-    [impostorId]: { ...impSecret, lastKillAt: now },
+    [impostorId]: {
+      ...impSecret,
+      lastKillAt: now,
+      killCharges: Math.max(0, (impSecret.killCharges ?? INITIAL_KILL_CHARGES) - 1),
+    },
   };
   const body = {
     id: uid('body'),
@@ -654,6 +672,43 @@ export function attemptElimination(
   };
 }
 
+/**
+ * Aplica no motor DEV o resultado de um desafio rápido já corrigido (espelho de answer_quick_challenge).
+ * Regras de elegibilidade idênticas ao servidor: Impostor vivo, em exploração, fora da pausa.
+ */
+export function applyQuickChallengeResultLocal(
+  room: MatchRoomState,
+  playerId: string,
+  purpose: QuickChallengePurpose,
+  correct: boolean,
+  now = Date.now(),
+): EngineResult {
+  if (room.phase !== 'playing') {
+    return { ok: false, error: 'Desafios só durante a exploração.' };
+  }
+  const player = room.players.find((p) => p.id === playerId);
+  const secret = room.secrets[playerId];
+  if (!player || !secret || player.status !== 'alive') {
+    return { ok: false, error: 'Ação indisponível.' };
+  }
+  if (purpose !== 'task' && secret.role !== 'impostor') {
+    return { ok: false, error: 'Ação indisponível.' };
+  }
+  if (isAnswerLocked(secret, now)) {
+    return { ok: false, error: 'Aguarde a pausa terminar para responder.' };
+  }
+  return {
+    ok: true,
+    state: {
+      ...room,
+      secrets: {
+        ...room.secrets,
+        [playerId]: applyQuickChallengeOutcome(secret, purpose, correct, now),
+      },
+    },
+  };
+}
+
 export function triggerSabotage(
   room: MatchRoomState,
   impostorId: string,
@@ -678,6 +733,10 @@ export function triggerSabotage(
       return { ok: false, error: `Recarga de sabotagem: aguarde ${wait}s.` };
     }
   }
+  // Sabotar exige 1 desafio rápido ACERTADO, consumido no uso (espelho da 0007)
+  if (!impSecret.sabotageUnlocked) {
+    return { ok: false, error: 'Acerte 1 desafio rápido para liberar a sabotagem.' };
+  }
 
   const def = SABOTAGES_CATALOG[sabotageId];
   return {
@@ -686,7 +745,7 @@ export function triggerSabotage(
       ...room,
       secrets: {
         ...room.secrets,
-        [impostorId]: { ...impSecret, lastSabotageAt: now },
+        [impostorId]: { ...impSecret, lastSabotageAt: now, sabotageUnlocked: false },
       },
       activeSabotage: {
         id: sabotageId,
@@ -695,6 +754,7 @@ export function triggerSabotage(
         triggeredByPlayerId: impostorId,
         expiresAt: now + def.durationSeconds * 1000,
         resolved: false,
+        repairs: { a: false, b: false },
       },
       events: appendEvent(
         room,
@@ -709,27 +769,49 @@ export function triggerSabotage(
 export function resolveSabotage(
   room: MatchRoomState,
   playerId: string,
+  panel: EmergencyPanelId,
+  payload: Record<string, unknown>,
   now = Date.now(),
-): EngineResult {
-  if (!room.activeSabotage || room.activeSabotage.resolved) {
+): EngineResult & { completed?: boolean; message?: string } {
+  const sab = room.activeSabotage;
+  if (!sab || sab.resolved) {
     return { ok: false, error: 'Nenhuma sabotagem ativa para desarmar.' };
   }
   const player = room.players.find((p) => p.id === playerId);
   if (!player || player.status !== 'alive') {
-    return { ok: false, error: 'Apenas Tripulantes vivos podem desarmar sabotagens.' };
+    return { ok: false, error: 'Apenas jogadores vivos podem reparar a emergência.' };
   }
-  if (player.sectorId !== room.activeSabotage.sectorId) {
-    return { ok: false, error: 'Vá até o setor sabotado para realizar o reparo.' };
+  const target = getEmergencyPanels(sab).find((p) => p.panel === panel);
+  if (!target || player.sectorId !== target.sectorId) {
+    return { ok: false, error: 'Vá até o painel de emergência deste setor.' };
   }
-
+  if (now >= sab.expiresAt) return { ok: false, error: 'Tempo esgotado!' };
+  if (target.done) return { ok: true, completed: false, message: 'Este painel já foi reparado. Corra para o outro!' };
+  if (!isValidReflexPayload(panel, payload)) {
+    return { ok: false, error: 'Reparo incompleto — tente de novo, rápido!' };
+  }
+  const other: EmergencyPanelId = panel === 'a' ? 'b' : 'a';
+  const alive = room.players.filter((p) => p.status === 'alive').length;
+  if (sab.repairedBy?.[other] === playerId && alive >= 2) {
+    return { ok: false, error: 'Você já consertou o outro painel — outro tripulante precisa fazer este!' };
+  }
+  const repairs = { a: Boolean(sab.repairs?.a), b: Boolean(sab.repairs?.b), [panel]: true };
+  const completed = repairs.a && repairs.b;
+  const message = completed
+    ? 'Emergência contida! Os dois painéis foram reparados.'
+    : 'Painel reparado! Falta o outro painel — avise a equipe!';
   return {
     ok: true,
+    completed,
+    message,
     state: {
       ...room,
-      activeSabotage: null,
+      activeSabotage: completed
+        ? null
+        : { ...sab, repairs, repairedBy: { ...sab.repairedBy, [panel]: playerId } },
       events: appendEvent(
         room,
-        `${player.name} desarmou a sabotagem (${room.activeSabotage.title})!`,
+        completed ? `${player.name} fechou o último painel: emergência contida!` : `${player.name} reparou um painel de emergência!`,
         'success',
         now,
       ),
@@ -1490,6 +1572,7 @@ export function createSimulatedFourRoomDemo(now = Date.now()): LocalHubState {
         isCorrect: false,
         errorCategory: 'divisao',
       });
+      r = applyQuickChallengeResultLocal(r, imp[0].id, 'sabotage_unlock', true, now - 12_000).state ?? r;
       r = triggerSabotage(r, imp[0].id, 'sabotage_eletrica', now - 10_000).state ?? r;
       r.players[3] = { ...r.players[3], connectionStatus: 'reconnecting' };
     } else if (idx === 2) {
